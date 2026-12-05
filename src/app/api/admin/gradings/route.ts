@@ -13,10 +13,15 @@ export async function GET(req: Request) {
       expert: { select: { expertId: true, name: true } },
       aiOutput: { select: { videoOutputId: true, rawText: true } },
       gradingResult: {
-        select: { id: true, submittedAt: true, gradingData: true },
+        select: {
+          id: true,
+          submittedAt: true,
+          updatedAt: true,
+          gradingData: true,
+        },
       },
     },
-    orderBy: { updatedAt: "desc" },
+    orderBy: [{ gradingResult: { updatedAt: "desc" } }, { updatedAt: "desc" }],
   });
 
   return NextResponse.json({
@@ -32,6 +37,7 @@ export async function GET(req: Request) {
         videoOutputId: a.aiOutput.videoOutputId,
         kind: a.kind,
         submittedAt: a.gradingResult?.submittedAt ?? a.updatedAt,
+        gradingUpdatedAt: a.gradingResult?.updatedAt ?? null,
         regradeNote: a.regradeNote,
         regradeRequestedAt: a.regradeRequestedAt,
         gradingData,

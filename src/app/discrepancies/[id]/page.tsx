@@ -153,26 +153,48 @@ function OwnDiscrepancyColumn({
     let gradingData: any;
     try {
       gradingData = buildGradingPayload(values, parsed);
-    } catch {
+    } catch (err) {
+      console.warn("[discrepancy submit] buildGradingPayload failed", err);
       gradingData =
         saved && typeof saved === "object" ? structuredClone(saved) : {};
     }
 
+    // Form values are the source of truth for this click (prefer over payload).
+    const pickValue = (...cands: unknown[]) => {
+      for (const v of cands) {
+        if (v === false || v === 0) return v;
+        if (v !== undefined && v !== null && v !== "") return v;
+      }
+      return null;
+    };
     const fieldValues: Record<string, unknown> = {};
     for (const fieldPath of fieldPaths) {
-      const fieldValue =
-        getCategoricalRaw(gradingData, fieldPath) ??
-        readFormPath(values, fieldPath) ??
-        (saved ? getCategoricalRaw(saved, fieldPath) : null);
-      if (fieldValue != null && fieldValue !== "") {
+      const fieldValue = pickValue(
+        readFormPath(values, fieldPath),
+        getCategoricalRaw(gradingData, fieldPath),
+        saved ? getCategoricalRaw(saved, fieldPath) : null,
+      );
+      if (fieldValue !== null) {
         setCategoricalRaw(gradingData, fieldPath, fieldValue);
         fieldValues[fieldPath] = fieldValue;
       }
       for (const path of relatedDiscrepancyPaths(fieldPath)) {
         if (path === fieldPath) continue;
-        const v =
-          getCategoricalRaw(gradingData, path) ?? readFormPath(values, path);
-        if (v != null && v !== "") setCategoricalRaw(gradingData, path, v);
+        const v = pickValue(
+          readFormPath(values, path),
+          getCategoricalRaw(gradingData, path),
+        );
+        if (v !== null) {
+          setCategoricalRaw(gradingData, path, v);
+        } else if (
+          path.endsWith(".incorrectReason") ||
+          path.endsWith(".phaseErrorType") ||
+          path.endsWith(".expertCorrection") ||
+          path.endsWith(".expertCorrectDescription")
+        ) {
+          // Cleared follow-ups when switching back to Correct.
+          setCategoricalRaw(gradingData, path, null);
+        }
       }
     }
 
@@ -303,23 +325,19 @@ export default function DiscrepancyResolvePage() {
         ? data.contestedFields
         : [];
       const resolvedCount = Number(data?.resolvedFieldCount ?? 0);
+      // Always leave after a successful round submit — this expert's items
+      // drop off the dashboard until a full-round reset (if still contested).
       if (contested.length > 0) {
-        // Staying put: another round is needed, so sending them to the
-        // Dashboard would hide the fields they have to renegotiate.
-        setInfo("Submission successful");
-        setError(
-          `仍有 ${contested.length} 项三人未达成一致（${contested
-            .map((c) => c.fieldLabel)
-            .join("、")}），请协商后重新提交。`,
+        setInfo(
+          `Submission successful — ${contested.length} field(s) still differ after all three answers; they will return to every expert's dashboard for another round.`,
         );
-        await load();
-        return;
+      } else {
+        setInfo(
+          resolvedCount > 0
+            ? `Submission successful — ${resolvedCount} field(s) resolved.`
+            : "Submission successful — waiting for the other experts' round.",
+        );
       }
-      setInfo(
-        resolvedCount > 0
-          ? `Submission successful — ${resolvedCount} field(s) resolved (answers already agreed).`
-          : "Submission successful",
-      );
       setTimeout(() => {
         router.push("/dashboard?discSubmitted=1");
       }, 900);
@@ -361,11 +379,11 @@ export default function DiscrepancyResolvePage() {
             </h1>
             <p className="page-lead" style={{ marginBottom: 12 }}>
               All open discrepancy fields for this video are shown in one form
-              (pink). Edit only your column, then submit once. As soon as the
-              three experts&apos; answers already agree (exact match for
-              choices; start/end times within 3s), that field is marked solved —
-              later experts do not need to submit it. After you submit, you
-              return to the Dashboard when nothing contested remains.
+              (pink). Edit only your column; unchanged fields keep your original
+              answers. Submit once — the item then leaves your dashboard until
+              all three have submitted. If answers still disagree after that
+              round, the item returns to everyone for another round, until the
+              three choices match exactly.
             </p>
           </div>
           <button
@@ -383,10 +401,9 @@ export default function DiscrepancyResolvePage() {
         {(detail.progress.contestedCount ?? 0) > 0 ? (
           <div className="notice notice-danger">
             <strong>
-              有 {detail.progress.contestedCount} 项三位专家均已提交但仍未达成一致。
+              有 {detail.progress.contestedCount} 项在上一轮三人提交后仍未达成一致，已重新开放。
             </strong>{" "}
-              选择题必须三人答案完全相同。Level 2 时间边界不再走 discrepancy
-            （每位专家的阶段时间平行保留）。一旦三位专家当前答案已一致，该字段会立即标记为已解决，不必等第三人再提交。这些项会继续以粉色标出，请协商后重新提交。
+            请协商后再次提交；未改动的字段会保留您原来的答案。三人选择题完全相同后该项才会关闭。
           </div>
         ) : null}
 

@@ -29,6 +29,7 @@ type GradingListItem = {
   videoOutputId: string;
   kind: string;
   submittedAt: string;
+  gradingUpdatedAt?: string | null;
   gradingData?: unknown;
 };
 
@@ -1409,8 +1410,11 @@ export default function AdminPage() {
                             {g.videoOutputId} · {g.expertId}
                           </div>
                           <div className="task-btn-meta" style={{ marginTop: 4 }}>
-                            {g.expertName} · {g.kind} ·{" "}
+                            {g.expertName} · {g.kind} · 首次{" "}
                             {new Date(g.submittedAt).toLocaleString()}
+                            {g.gradingUpdatedAt
+                              ? ` · 更新 ${new Date(g.gradingUpdatedAt).toLocaleString()}`
+                              : ""}
                           </div>
                         </div>
                         <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>

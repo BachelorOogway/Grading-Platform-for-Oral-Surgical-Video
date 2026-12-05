@@ -149,20 +149,20 @@ export default function DashboardPage() {
     );
   }
 
+  // Only videos where this expert still owes a round of discrepancy answers.
+  // After they submit, items drop off until a full round resets (all 3 voted,
+  // still disagree → votes cleared → returns here).
   const discByVideo = new Map<
     string,
-    { id: string; videoOutputId: string; mySubmitted: boolean }
+    { id: string; videoOutputId: string }
   >();
   for (const d of discrepancies) {
-    const prev = discByVideo.get(d.videoOutputId);
-    if (!prev) {
+    if (d.mySubmitted) continue;
+    if (!discByVideo.has(d.videoOutputId)) {
       discByVideo.set(d.videoOutputId, {
         id: d.id,
         videoOutputId: d.videoOutputId,
-        mySubmitted: Boolean(d.mySubmitted),
       });
-    } else if (!d.mySubmitted) {
-      prev.mySubmitted = false;
     }
   }
   const discVideoRows = [...discByVideo.values()].sort((a, b) =>
@@ -194,7 +194,7 @@ export default function DashboardPage() {
           <section className="section-block" style={{ borderColor: "#f9a8d4" }}>
             <h2 className="section-title">Discrepancy solve · 需进一步处理</h2>
             <p className="page-lead" style={{ fontSize: 13, marginBottom: 12 }}>
-              仅按视频编号列出。同一视频的全部 discrepancy 会在同一个对照表单中一起处理。
+              仅列出您尚未完成本轮提交的视频。未改动的粉色字段会保留原答案；您提交后该项会暂时从列表移除。若三位专家都提交后仍不一致，该项会重新出现在三人面板，直到达成一致。
             </p>
             <ul className="task-list">
               {discVideoRows.map((v) => (
@@ -206,11 +206,7 @@ export default function DashboardPage() {
                   >
                     <span className="task-btn-title">{v.videoOutputId}</span>
                     <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <span
-                        className={`badge ${v.mySubmitted ? "badge-ok" : "badge-warn"}`}
-                      >
-                        {v.mySubmitted ? "已提交" : "待提交"}
-                      </span>
+                      <span className="badge badge-warn">待提交</span>
                       <span className="task-btn-meta">打开对照重评</span>
                     </span>
                   </button>

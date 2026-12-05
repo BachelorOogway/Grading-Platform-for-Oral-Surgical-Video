@@ -100,11 +100,14 @@ function syncDiscrepancyGroup(
   for (const path of relatedDiscrepancyPaths(fieldPath)) {
     if (path === fieldPath) continue;
     let v = getCategoricalRaw(incoming, path);
-    if (v == null || v === "") {
+    if (v === undefined) {
       v = getFormPathRaw(incoming, path);
     }
-    if (v != null && v !== "") {
+    // Allow false/0; also clear follow-ups when the client sent null/"".
+    if (v === false || v === 0 || (v != null && v !== "")) {
       setCategoricalRaw(merged, path, v);
+    } else if (v === null || v === "") {
+      setCategoricalRaw(merged, path, null);
     }
   }
 }
@@ -185,17 +188,28 @@ export async function POST(
   const existing = assignment.gradingResult
     ? parseJsonSafe(assignment.gradingResult.gradingData, {})
     : {};
-  const merged =
-    existing && typeof existing === "object"
-      ? structuredClone(existing)
-      : structuredClone(incoming);
+  // Prefer the full form snapshot from the client (current answers + metrics).
+  // Fall back to the saved grading only when the payload is incomplete.
+  const incomingObj =
+    incoming && typeof incoming === "object"
+      ? (incoming as Record<string, unknown>)
+      : {};
+  const looksComplete = Boolean(
+    incomingObj.level1 && incomingObj.level2 && incomingObj.level3,
+  );
+  const merged = structuredClone(
+    looksComplete
+      ? incoming
+      : existing && typeof existing === "object"
+        ? existing
+        : incoming,
+  );
 
-  // Validate all open fields first (no partial vote writes on failure)
+  // Unchanged pink fields keep the expert's original answer — never block submit.
   const resolvedByPath = new Map<
     string,
     { value: unknown; token: string; discId: string; fieldLabel: string }
   >();
-  const missing: string[] = [];
 
   for (const disc of openItems) {
     const resolved = resolveFieldValue(
@@ -205,7 +219,14 @@ export async function POST(
       fieldValues[disc.fieldPath],
     );
     if (!resolved) {
-      missing.push(disc.fieldLabel || disc.fieldPath);
+      // No parseable value at all (rare); still record a round vote so this
+      // expert leaves the dashboard until the next round reset.
+      resolvedByPath.set(disc.fieldPath, {
+        value: getCategoricalRaw(existing, disc.fieldPath) ?? null,
+        token: "__keep__",
+        discId: disc.id,
+        fieldLabel: disc.fieldLabel,
+      });
       continue;
     }
     resolvedByPath.set(disc.fieldPath, {
@@ -215,33 +236,21 @@ export async function POST(
     });
   }
 
-  if (missing.length > 0) {
-    return NextResponse.json(
-      {
-        error: `please answer all pink discrepancy fields before submitting: ${missing.join(", ")}`,
-        missing,
-      },
-      { status: 400 },
-    );
-  }
-
   const resolvedFields: Array<{ fieldPath: string; resolvedValue: string }> =
     [];
   const submittedFields: Array<{ fieldPath: string; choice: string }> = [];
-  /** Everyone has answered these and they still do not line up. */
+  /** Everyone finished a round and answers still disagree — votes cleared. */
   const contestedFields: Array<{ fieldPath: string; fieldLabel: string }> = [];
-
-  for (const path of DERIVED_METRIC_PATHS) {
-    const v = getCategoricalRaw(incoming, path);
-    if (v !== undefined && v !== null) {
-      setCategoricalRaw(merged, path, v);
-    }
-  }
+  const roundResetFields: Array<{ fieldPath: string; fieldLabel: string }> = [];
 
   for (const disc of openItems) {
     const resolved = resolvedByPath.get(disc.fieldPath)!;
     syncDiscrepancyGroup(merged, incoming, disc.fieldPath);
-    setCategoricalRaw(merged, disc.fieldPath, resolved.value);
+    if (resolved.token !== "__keep__") {
+      setCategoricalRaw(merged, disc.fieldPath, resolved.value);
+    } else if (resolved.value != null) {
+      setCategoricalRaw(merged, disc.fieldPath, resolved.value);
+    }
 
     await prisma.discrepancyVote.upsert({
       where: {
@@ -264,11 +273,26 @@ export async function POST(
     });
   }
 
+  // If the client sent a full snapshot, keep its derived metrics; otherwise
+  // copy any derived paths that are present on incoming.
+  if (!looksComplete) {
+    for (const path of DERIVED_METRIC_PATHS) {
+      const v = getCategoricalRaw(incoming, path);
+      if (v !== undefined && v !== null) {
+        setCategoricalRaw(merged, path, v);
+      }
+    }
+  }
+
   const gradingDataStr = stringifyJson(merged);
   if (assignment.gradingResult) {
     await prisma.gradingResult.update({
       where: { id: assignment.gradingResult.id },
-      data: { gradingData: gradingDataStr },
+      data: {
+        gradingData: gradingDataStr,
+        // Touch submittedAt so admin lists show the discrepancy revision.
+        submittedAt: new Date(),
+      },
     });
   } else {
     await prisma.gradingResult.create({
@@ -294,10 +318,17 @@ export async function POST(
     const consensus = gradersAgreeOnPath(allGradings, disc.fieldPath);
 
     if (!consensus.agreed) {
-      // Only "contested" once everyone has voted and still disagree —
-      // early submitters who have not yet lined up stay open quietly.
+      // One full round done and still disagree → clear votes so the item
+      // returns to every expert's dashboard for another round.
       if (votes.length >= GRADERS_PER_VIDEO) {
         contestedFields.push({
+          fieldPath: disc.fieldPath,
+          fieldLabel: disc.fieldLabel,
+        });
+        await prisma.discrepancyVote.deleteMany({
+          where: { discrepancyItemId: disc.id },
+        });
+        roundResetFields.push({
           fieldPath: disc.fieldPath,
           fieldLabel: disc.fieldLabel,
         });
@@ -387,5 +418,6 @@ export async function POST(
     resolvedFields,
     submittedFields,
     contestedFields,
+    roundResetFields,
   });
 }
