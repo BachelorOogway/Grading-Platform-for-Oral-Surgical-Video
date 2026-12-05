@@ -52,6 +52,76 @@ function resolveFieldValue(
   return { value: newValue, token };
 }
 
+/** Recompute Level-1 structure/instrument tallies from the item arrays. */
+function refreshLevel1ItemAggregates(grading: any): void {
+  if (!grading || typeof grading !== "object") return;
+  if (!grading.level1 || typeof grading.level1 !== "object") return;
+  const l1 = grading.level1;
+
+  const tally = (items: any[]) => {
+    let correct = 0;
+    let wrong = 0;
+    let hall = 0;
+    let mis = 0;
+    for (const it of items) {
+      if (it?.correct === true || it?.correct === "correct") correct += 1;
+      else if (it?.correct === false || it?.correct === "incorrect") {
+        wrong += 1;
+        const r = it?.incorrectReason;
+        if (
+          r === "hallucination_absent" ||
+          r === "seg_correct_hallucination_absent" ||
+          r === "seg_incorrect_hallucination_absent"
+        ) {
+          hall += 1;
+        } else if (
+          r === "misrecognition_present" ||
+          r === "seg_correct_misrecognition_present" ||
+          r === "seg_incorrect_misrecognition_present"
+        ) {
+          mis += 1;
+        }
+      }
+    }
+    const total = correct + wrong;
+    return { correct, wrong, hall, mis, total };
+  };
+
+  if (Array.isArray(l1.structures)) {
+    const t = tally(l1.structures);
+    l1.structureCorrectCount = t.correct;
+    l1.wrongStructuresCount = t.wrong;
+    l1.structureTotalCount = t.total;
+    l1.structureHallucinationAbsentCount = t.hall;
+    l1.structureMisrecognitionPresentCount = t.mis;
+    l1.structurePrecision = t.total > 0 ? t.correct / t.total : null;
+    l1.structureHallucinationRate = t.total > 0 ? t.hall / t.total : null;
+    l1.structureMisrecognitionRate = t.total > 0 ? t.mis / t.total : null;
+  }
+
+  if (Array.isArray(l1.instruments)) {
+    const t = tally(l1.instruments);
+    const missed = Array.isArray(l1.missedInstruments)
+      ? l1.missedInstruments.filter((x: unknown) => String(x ?? "").trim()).length
+      : Number(l1.missedInstrumentsCount) || 0;
+    l1.instrumentCorrectCount = t.correct;
+    l1.wrongInstrumentsCount = t.wrong;
+    l1.instrumentTotalCount = t.total;
+    l1.instrumentHallucinationAbsentCount = t.hall;
+    l1.instrumentMisrecognitionPresentCount = t.mis;
+    l1.missedInstrumentsCount = missed;
+    l1.instrumentPrecision = t.total > 0 ? t.correct / t.total : null;
+    l1.instrumentHallucinationRate = t.total > 0 ? t.hall / t.total : null;
+    l1.instrumentMisrecognitionRate = t.total > 0 ? t.mis / t.total : null;
+    const recallDen = t.correct + missed;
+    l1.instrumentRecall = recallDen > 0 ? t.correct / recallDen : null;
+    const p = l1.instrumentPrecision;
+    const r = l1.instrumentRecall;
+    l1.instrumentF1 =
+      p != null && r != null && p + r > 0 ? (2 * p * r) / (p + r) : null;
+  }
+}
+
 /** Derived aggregates recomputed by the form; keep them in sync with the answers. */
 const DERIVED_METRIC_PATHS = [
   "level1.wrongStructuresCount",
@@ -188,22 +258,12 @@ export async function POST(
   const existing = assignment.gradingResult
     ? parseJsonSafe(assignment.gradingResult.gradingData, {})
     : {};
-  // Prefer the full form snapshot from the client (current answers + metrics).
-  // Fall back to the saved grading only when the payload is incomplete.
-  const incomingObj =
-    incoming && typeof incoming === "object"
-      ? (incoming as Record<string, unknown>)
-      : {};
-  const looksComplete = Boolean(
-    incomingObj.level1 && incomingObj.level2 && incomingObj.level3,
-  );
-  const merged = structuredClone(
-    looksComplete
-      ? incoming
-      : existing && typeof existing === "object"
-        ? existing
-        : incoming,
-  );
+  // Always patch onto the saved grading. Never replace the whole document with
+  // a client snapshot — side-by-side forms can send stale full payloads.
+  const merged =
+    existing && typeof existing === "object"
+      ? structuredClone(existing)
+      : structuredClone(incoming);
 
   // Unchanged pink fields keep the expert's original answer — never block submit.
   const resolvedByPath = new Map<
@@ -212,11 +272,15 @@ export async function POST(
   >();
 
   for (const disc of openItems) {
+    const hasExplicit = Object.prototype.hasOwnProperty.call(
+      fieldValues,
+      disc.fieldPath,
+    );
     const resolved = resolveFieldValue(
       incoming,
       existing,
       disc.fieldPath,
-      fieldValues[disc.fieldPath],
+      hasExplicit ? fieldValues[disc.fieldPath] : undefined,
     );
     if (!resolved) {
       // No parseable value at all (rare); still record a round vote so this
@@ -246,9 +310,7 @@ export async function POST(
   for (const disc of openItems) {
     const resolved = resolvedByPath.get(disc.fieldPath)!;
     syncDiscrepancyGroup(merged, incoming, disc.fieldPath);
-    if (resolved.token !== "__keep__") {
-      setCategoricalRaw(merged, disc.fieldPath, resolved.value);
-    } else if (resolved.value != null) {
+    if (resolved.value !== undefined) {
       setCategoricalRaw(merged, disc.fieldPath, resolved.value);
     }
 
@@ -273,16 +335,14 @@ export async function POST(
     });
   }
 
-  // If the client sent a full snapshot, keep its derived metrics; otherwise
-  // copy any derived paths that are present on incoming.
-  if (!looksComplete) {
-    for (const path of DERIVED_METRIC_PATHS) {
-      const v = getCategoricalRaw(incoming, path);
-      if (v !== undefined && v !== null) {
-        setCategoricalRaw(merged, path, v);
-      }
+  // Prefer client-derived aggregates when present; else recompute from items.
+  for (const path of DERIVED_METRIC_PATHS) {
+    const v = getCategoricalRaw(incoming, path);
+    if (v !== undefined && v !== null) {
+      setCategoricalRaw(merged, path, v);
     }
   }
+  refreshLevel1ItemAggregates(merged);
 
   const gradingDataStr = stringifyJson(merged);
   if (assignment.gradingResult) {
@@ -410,6 +470,34 @@ export async function POST(
   // A revised time can push another phase past the tolerance.
   await syncTimingDiscrepancies(seed.aiOutputId, expert.expertId);
 
+  // Consensus broadcasts can rewrite every grader's row; re-assert this
+  // submitter's open-field answers so a stale slot-1 value cannot wipe them.
+  if (assignment.gradingResult) {
+    const row = await prisma.gradingResult.findUnique({
+      where: { id: assignment.gradingResult.id },
+      select: { gradingData: true },
+    });
+    const current = row ? parseJsonSafe(row.gradingData, {}) : null;
+    const patched =
+      current && typeof current === "object"
+        ? structuredClone(current)
+        : structuredClone(merged);
+    for (const disc of openItems) {
+      const resolved = resolvedByPath.get(disc.fieldPath);
+      if (!resolved || resolved.value === undefined) continue;
+      setCategoricalRaw(patched, disc.fieldPath, resolved.value);
+      syncDiscrepancyGroup(patched, incoming, disc.fieldPath);
+    }
+    refreshLevel1ItemAggregates(patched);
+    await prisma.gradingResult.update({
+      where: { id: assignment.gradingResult.id },
+      data: {
+        gradingData: stringifyJson(patched),
+        submittedAt: new Date(),
+      },
+    });
+  }
+
   return NextResponse.json({
     ok: true,
     submissionSuccessful: true,
@@ -419,5 +507,6 @@ export async function POST(
     submittedFields,
     contestedFields,
     roundResetFields,
+    savedFieldSamples: submittedFields.slice(0, 8),
   });
 }

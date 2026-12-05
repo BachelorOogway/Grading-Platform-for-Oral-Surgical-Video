@@ -132,16 +132,33 @@ function CorrectIncorrect({
   legend,
   name,
   register,
+  setValue,
+  watch,
   disabled,
   onCorrectChange,
 }: {
   legend: string;
   name: string;
   register: UseFormRegister<GradingForm>;
+  setValue: UseFormSetValue<GradingForm>;
+  watch: UseFormWatch<GradingForm>;
   disabled?: boolean;
   onCorrectChange?: (value: "correct" | "incorrect") => void;
 }) {
-  const reg = register(name as any, { required: true });
+  // Register for validation / RHF bookkeeping; HTML name is prefixed so
+  // side-by-side discrepancy columns do not share one browser radio group.
+  register(name as any, { required: true });
+  const domPrefix = useContext(FormDomPrefixContext);
+  const htmlName = `${domPrefix || "form"}__${name}`;
+  const current = watch(name as any);
+  const pick = (v: "correct" | "incorrect") => {
+    setValue(name as any, v, {
+      shouldValidate: true,
+      shouldDirty: true,
+      shouldTouch: true,
+    });
+    onCorrectChange?.(v);
+  };
   return (
     <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
       <legend className="choice-legend">{legend}</legend>
@@ -149,26 +166,22 @@ function CorrectIncorrect({
         <label>
           <input
             type="radio"
+            name={htmlName}
             value="correct"
-            {...reg}
+            checked={current === "correct"}
             disabled={disabled}
-            onChange={(e) => {
-              reg.onChange(e);
-              onCorrectChange?.("correct");
-            }}
+            onChange={() => pick("correct")}
           />
           Correct
         </label>
         <label>
           <input
             type="radio"
+            name={htmlName}
             value="incorrect"
-            {...reg}
+            checked={current === "incorrect"}
             disabled={disabled}
-            onChange={(e) => {
-              reg.onChange(e);
-              onCorrectChange?.("incorrect");
-            }}
+            onChange={() => pick("incorrect")}
           />
           Incorrect
         </label>
@@ -700,6 +713,8 @@ export function GradingFormPanel({
             legend="Correct / Incorrect"
             name="level1.procedureTypeCorrect"
             register={register}
+            setValue={setValue}
+            watch={watch}
             disabled={completed}
             onCorrectChange={(v) => {
               if (v === "correct") {
@@ -757,6 +772,8 @@ export function GradingFormPanel({
                 legend="Structure Correct / Incorrect"
                 name={`level1.structures.${i}.correct`}
                 register={register}
+                setValue={setValue}
+                watch={watch}
                 disabled={completed}
                 onCorrectChange={(v) => {
                   if (v === "correct") {
@@ -878,6 +895,8 @@ export function GradingFormPanel({
                 legend="Instrument Correct / Incorrect"
                 name={`level1.instruments.${i}.correct`}
                 register={register}
+                setValue={setValue}
+                watch={watch}
                 disabled={completed}
                 onCorrectChange={(v) => {
                   if (v === "correct") {
@@ -1023,6 +1042,8 @@ export function GradingFormPanel({
             legend="Spatial Positioning Correct / Incorrect"
             name="level1.spatialPositioningCorrect"
             register={register}
+            setValue={setValue}
+            watch={watch}
             disabled={completed}
             onCorrectChange={(v) => {
               if (v === "correct") {
@@ -1113,6 +1134,8 @@ export function GradingFormPanel({
                   legend="Is the segmentation (timing) correct?"
                   name={`level2.phases.${i}.segmentationCorrect`}
                   register={register}
+                  setValue={setValue}
+                  watch={watch}
                   disabled={completed}
                   onCorrectChange={(v) => {
                     // Correct ⇒ the true interval is exactly the AI interval.
@@ -1149,6 +1172,8 @@ export function GradingFormPanel({
                   legend="Is the segmentation content correct?"
                   name={`level2.phases.${i}.contentCorrect`}
                   register={register}
+                  setValue={setValue}
+                  watch={watch}
                   disabled={completed}
                   onCorrectChange={(v) => {
                     if (v === "correct") {
@@ -1522,6 +1547,8 @@ mAP@IoU = (1/|T|) Σ_τ P(τ)`}
             legend="Is the missed-phase content correct?"
             name="level2.missedStepsDetectedCorrect"
             register={register}
+            setValue={setValue}
+            watch={watch}
             disabled={completed}
             onCorrectChange={(v) => {
               if (v === "correct") {
@@ -1586,24 +1613,47 @@ mAP@IoU = (1/|T|) Σ_τ P(τ)`}
           <DiscSolve path="level3.surgeryCompleted" />
           <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
             <legend>Is the surgery completed? (Yes / No)</legend>
-            <label style={{ marginRight: 12 }}>
-              <input
-                type="radio"
-                value="yes"
-                {...register("level3.surgeryCompleted", { required: true })}
-                disabled={completed}
-              />
-              Yes
-            </label>
-            <label>
-              <input
-                type="radio"
-                value="no"
-                {...register("level3.surgeryCompleted", { required: true })}
-                disabled={completed}
-              />
-              No
-            </label>
+            {(() => {
+              register("level3.surgeryCompleted", { required: true });
+              const htmlName = `${domPrefix || "form"}__level3.surgeryCompleted`;
+              const cur = watch("level3.surgeryCompleted");
+              return (
+                <>
+                  <label style={{ marginRight: 12 }}>
+                    <input
+                      type="radio"
+                      name={htmlName}
+                      value="yes"
+                      checked={cur === "yes"}
+                      disabled={completed}
+                      onChange={() =>
+                        setValue("level3.surgeryCompleted", "yes", {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        })
+                      }
+                    />
+                    Yes
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name={htmlName}
+                      value="no"
+                      checked={cur === "no"}
+                      disabled={completed}
+                      onChange={() =>
+                        setValue("level3.surgeryCompleted", "no", {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        })
+                      }
+                    />
+                    No
+                  </label>
+                </>
+              );
+            })()}
           </fieldset>
         </FieldAnchor>
 
@@ -1629,6 +1679,8 @@ mAP@IoU = (1/|T|) Σ_τ P(τ)`}
             legend="Is the Next Action medically accurate?"
             name="level3.nextActionAccurate"
             register={register}
+            setValue={setValue}
+            watch={watch}
             disabled={completed}
             onCorrectChange={(v) => {
               if (v === "correct") {
@@ -1671,6 +1723,8 @@ mAP@IoU = (1/|T|) Σ_τ P(τ)`}
             legend="Is the nomenclature standardized?"
             name="level3.nomenclatureStandardized"
             register={register}
+            setValue={setValue}
+            watch={watch}
             disabled={completed}
             onCorrectChange={(v) => {
               if (v === "correct") {
@@ -1713,24 +1767,47 @@ mAP@IoU = (1/|T|) Σ_τ P(τ)`}
           <DiscSolve path="level3.safetyCheckPass" />
           <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
             <legend>Safety Check (Pass / Fail)</legend>
-            <label style={{ marginRight: 12 }}>
-              <input
-                type="radio"
-                value="pass"
-                {...register("level3.safetyCheckPass", { required: true })}
-                disabled={completed}
-              />
-              Pass
-            </label>
-            <label>
-              <input
-                type="radio"
-                value="fail"
-                {...register("level3.safetyCheckPass", { required: true })}
-                disabled={completed}
-              />
-              Fail
-            </label>
+            {(() => {
+              register("level3.safetyCheckPass", { required: true });
+              const htmlName = `${domPrefix || "form"}__level3.safetyCheckPass`;
+              const cur = watch("level3.safetyCheckPass");
+              return (
+                <>
+                  <label style={{ marginRight: 12 }}>
+                    <input
+                      type="radio"
+                      name={htmlName}
+                      value="pass"
+                      checked={cur === "pass"}
+                      disabled={completed}
+                      onChange={() =>
+                        setValue("level3.safetyCheckPass", "pass", {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        })
+                      }
+                    />
+                    Pass
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name={htmlName}
+                      value="fail"
+                      checked={cur === "fail"}
+                      disabled={completed}
+                      onChange={() =>
+                        setValue("level3.safetyCheckPass", "fail", {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        })
+                      }
+                    />
+                    Fail
+                  </label>
+                </>
+              );
+            })()}
           </fieldset>
         </FieldAnchor>
         <FieldAnchor
