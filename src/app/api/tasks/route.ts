@@ -127,9 +127,7 @@ export async function GET(req: Request) {
         select: {
           videoOutputId: true,
           assignments: {
-            where: { expertId: expert.id },
-            select: { id: true },
-            take: 1,
+            select: { id: true, status: true, expertId: true },
           },
         },
       },
@@ -139,8 +137,16 @@ export async function GET(req: Request) {
 
   // Omit items this expert already answered in the current round — they leave
   // the dashboard until votes are cleared (full round still disagreed).
+  // Also hide the whole video while any grader is PENDING (e.g. admin regrade):
+  // discrepancy solve resumes only after everyone has completed again.
   const discrepancies = openDiscrepancies
     .map((d) => {
+      const myAssignment = d.aiOutput.assignments.find(
+        (a) => a.expertId === expert.id,
+      );
+      const anyPending = d.aiOutput.assignments.some(
+        (a) => a.status === "PENDING",
+      );
       const myVote = d.votes.find((v) => v.expertId === expert.expertId);
       return {
         id: d.id,
@@ -148,14 +154,15 @@ export async function GET(req: Request) {
         fieldPath: d.fieldPath,
         fieldLabel: d.fieldLabel,
         status: d.status,
-        taskAssignmentId: d.aiOutput.assignments[0]?.id ?? null,
+        taskAssignmentId: myAssignment?.id ?? null,
         submittedCount: d.votes.length,
         total: GRADERS_PER_VIDEO,
         mySubmitted: Boolean(myVote),
         myChoice: myVote?.choice ?? null,
+        videoHasPendingGrader: anyPending,
       };
     })
-    .filter((d) => !d.mySubmitted);
+    .filter((d) => !d.mySubmitted && !d.videoHasPendingGrader);
 
   return NextResponse.json({
     config,

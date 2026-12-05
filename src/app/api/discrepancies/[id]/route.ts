@@ -71,6 +71,21 @@ export async function GET(
     );
   }
 
+  // Pause discrepancy solve while any grader on this video is regrading.
+  const pendingGrader = item.aiOutput.assignments.find(
+    (a) => a.status === "PENDING",
+  );
+  if (pendingGrader) {
+    return NextResponse.json(
+      {
+        error:
+          "discrepancy solve is paused while a grader on this video is pending regrade; finish all gradings first",
+        pausedForRegrade: true,
+      },
+      { status: 409 },
+    );
+  }
+
   const openItems = await prisma.discrepancyItem.findMany({
     where: { aiOutputId: item.aiOutputId, status: "OPEN" },
     include: { votes: true },

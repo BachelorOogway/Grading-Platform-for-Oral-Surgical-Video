@@ -35,7 +35,9 @@ export async function POST(req: Request) {
       );
     }
 
-    await prisma.$transaction(async (tx) => {
+    // One expert regrading invalidates discrepancy solve for the whole video
+    // until all three are COMPLETED again (grade submit re-opens if needed).
+    const cleared = await prisma.$transaction(async (tx) => {
       if (assignment.gradingResult) {
         await tx.gradingResult.delete({
           where: { taskAssignmentId },
@@ -52,6 +54,20 @@ export async function POST(req: Request) {
           regradeRequestedAt: new Date(),
         },
       });
+
+      const items = await tx.discrepancyItem.findMany({
+        where: { aiOutputId: assignment.aiOutputId },
+        select: { id: true },
+      });
+      if (items.length > 0) {
+        await tx.discrepancyVote.deleteMany({
+          where: { discrepancyItemId: { in: items.map((i) => i.id) } },
+        });
+        await tx.discrepancyItem.deleteMany({
+          where: { aiOutputId: assignment.aiOutputId },
+        });
+      }
+      return items.length;
     });
 
     return NextResponse.json({
@@ -59,6 +75,7 @@ export async function POST(req: Request) {
       taskAssignmentId,
       expertId: assignment.expert.expertId,
       videoOutputId: assignment.aiOutput.videoOutputId,
+      clearedDiscrepancies: cleared,
       message: `Returned ${assignment.aiOutput.videoOutputId} to ${assignment.expert.expertId} for regrade`,
     });
   } catch (err) {

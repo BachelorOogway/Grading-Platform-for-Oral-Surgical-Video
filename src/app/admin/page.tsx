@@ -427,7 +427,14 @@ export default function AdminPage() {
         setRegradeInfo(`退回失败：${data?.error || res.status}`);
         return;
       }
-      setRegradeInfo(data.message || "已退回要求重评");
+      setRegradeInfo(
+        `${data.message || "已退回要求重评"}${
+          typeof data.clearedDiscrepancies === "number" &&
+          data.clearedDiscrepancies > 0
+            ? `（已清除该视频 ${data.clearedDiscrepancies} 条 discrepancy，待三人全部重评完成后再出现）`
+            : ""
+        }`,
+      );
       await Promise.all([loadGradings(), loadGlobalMetrics(), loadProgress()]);
     } catch (err) {
       setRegradeInfo(`退回失败：${err instanceof Error ? err.message : String(err)}`);

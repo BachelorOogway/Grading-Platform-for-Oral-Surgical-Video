@@ -234,6 +234,32 @@ export async function POST(
     );
   }
 
+  if (assignment.status === "PENDING") {
+    return NextResponse.json(
+      {
+        error:
+          "your grading was returned for regrade; finish the pending task before discrepancy solve",
+        pausedForRegrade: true,
+      },
+      { status: 409 },
+    );
+  }
+
+  const siblingPending = await prisma.taskAssignment.findFirst({
+    where: { aiOutputId: seed.aiOutputId, status: "PENDING" },
+    select: { id: true },
+  });
+  if (siblingPending) {
+    return NextResponse.json(
+      {
+        error:
+          "discrepancy solve is paused while a grader on this video is pending regrade",
+        pausedForRegrade: true,
+      },
+      { status: 409 },
+    );
+  }
+
   const openItems = await prisma.discrepancyItem.findMany({
     where: { aiOutputId: seed.aiOutputId, status: "OPEN" },
     include: { votes: true },
