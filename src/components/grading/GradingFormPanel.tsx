@@ -12,8 +12,12 @@ import type { AiParsedData } from "@/lib/aiOutputParser";
 import {
   computeLevel2ContentMetrics,
   computeLevel2TemporalMetrics,
+  effectivePhaseTrueTimes,
   formatIoU,
+  normalizeTimeInput,
+  TIME_RE,
   temporalIoU,
+  timeToSeconds,
 } from "@/lib/temporalMetrics";
 import {
   buildLevel1LiveMetrics,
@@ -39,8 +43,6 @@ const FormDomPrefixContext = createContext("");
 
 // Radio groups are scoped by their form owner, so side-by-side columns
 // (each rendered in its own <form>) never share a group.
-
-const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/;
 
 function FieldAnchor({
   id,
@@ -1067,13 +1069,9 @@ export function GradingFormPanel({
           const phaseWatch = watch(`level2.phases.${i}`);
           const timingIncorrect = phaseWatch?.segmentationCorrect === "incorrect";
           const contentIncorrect = phaseWatch?.contentCorrect === "incorrect";
+          const effTimes = effectivePhaseTrueTimes(phaseWatch, p);
           const phaseIoU = formatIoU(
-            temporalIoU(
-              p.aiStartTime,
-              p.aiEndTime,
-              phaseWatch?.trueStartTime ?? "",
-              phaseWatch?.trueEndTime ?? "",
-            ),
+            temporalIoU(p.aiStartTime, p.aiEndTime, effTimes.start, effTimes.end),
           );
 
           return (
@@ -1120,13 +1118,29 @@ export function GradingFormPanel({
                   name={`level2.phases.${i}.segmentationCorrect`}
                   register={register}
                   disabled={completed}
+                  onCorrectChange={(v) => {
+                    // Correct ⇒ the true interval is exactly the AI interval.
+                    if (v === "correct") {
+                      setValue(
+                        `level2.phases.${i}.trueStartTime` as any,
+                        p.aiStartTime,
+                        { shouldValidate: true },
+                      );
+                      setValue(
+                        `level2.phases.${i}.trueEndTime` as any,
+                        p.aiEndTime,
+                        { shouldValidate: true },
+                      );
+                    }
+                  }}
                 />
               </FieldAnchor>
 
               {timingIncorrect ? (
                 <div className="notice notice-info" style={{ marginTop: 8, marginBottom: 0 }}>
-                  Timing is incorrect — please adjust the <strong>True Start</strong> and{" "}
-                  <strong>True End</strong> below.
+                  Timing is incorrect — please enter the correct <strong>True Start</strong> and{" "}
+                  <strong>True End</strong> below (format <strong>HH:MM:SS</strong>, End must be
+                  later than Start).
                 </div>
               ) : null}
 
@@ -1261,16 +1275,38 @@ export function GradingFormPanel({
               >
                 <label style={{ display: "grid", gap: 4 }}>
                   True Start (HH:MM:SS)
-                  {timingIncorrect ? " — please adjust" : " — defaults to AI time"}
+                  {timingIncorrect ? " — please adjust" : " — equals AI time (segmentation correct)"}
                   <input
                     placeholder="00:00:00"
-                    {...register(`level2.phases.${i}.trueStartTime`, {
-                      required: true,
-                      validate: (v) => TIME_RE.test(v) || "HH:MM:SS",
-                    })}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    {...(() => {
+                      const field = `level2.phases.${i}.trueStartTime` as const;
+                      const reg = register(field, {
+                        validate: (v, formValues) =>
+                          formValues?.level2?.phases?.[i]?.segmentationCorrect !==
+                            "incorrect" ||
+                          TIME_RE.test(v) ||
+                          "Use HH:MM:SS",
+                      });
+                      return {
+                        ...reg,
+                        onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+                          const n = normalizeTimeInput(e.target.value);
+                          if (n !== e.target.value) {
+                            setValue(field, n, { shouldValidate: true });
+                          }
+                          return reg.onBlur(e);
+                        },
+                      };
+                    })()}
                     disabled={completed}
+                    readOnly={!timingIncorrect}
                     style={{
                       padding: 8,
+                      ...(!timingIncorrect
+                        ? { color: "#64748b", cursor: "not-allowed" }
+                        : {}),
                       border: hasError(`l2-phase-${i}-trueStart`)
                         ? "1px solid var(--danger-line)"
                         : timingIncorrect || isHot(`level2.phases.${i}.trueStartTime`)
@@ -1280,7 +1316,7 @@ export function GradingFormPanel({
                         ? "var(--danger-bg)"
                         : timingIncorrect
                           ? "var(--accent-mist)"
-                          : undefined,
+                          : "#f1f5f9",
                     }}
                   />
                 </label>
@@ -1293,16 +1329,44 @@ export function GradingFormPanel({
               >
                 <label style={{ display: "grid", gap: 4 }}>
                   True End (HH:MM:SS)
-                  {timingIncorrect ? " — please adjust" : " — defaults to AI time"}
+                  {timingIncorrect ? " — please adjust" : " — equals AI time (segmentation correct)"}
                   <input
                     placeholder="00:00:00"
-                    {...register(`level2.phases.${i}.trueEndTime`, {
-                      required: true,
-                      validate: (v) => TIME_RE.test(v) || "HH:MM:SS",
-                    })}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    {...(() => {
+                      const field = `level2.phases.${i}.trueEndTime` as const;
+                      const reg = register(field, {
+                        validate: (v, formValues) => {
+                          const ph = formValues?.level2?.phases?.[i];
+                          if (ph?.segmentationCorrect !== "incorrect") return true;
+                          if (!TIME_RE.test(v)) return "Use HH:MM:SS";
+                          const s = timeToSeconds(ph?.trueStartTime ?? "");
+                          const e = timeToSeconds(v);
+                          if (s != null && e != null && e <= s) {
+                            return "End must be later than Start";
+                          }
+                          return true;
+                        },
+                      });
+                      return {
+                        ...reg,
+                        onBlur: (e: React.FocusEvent<HTMLInputElement>) => {
+                          const n = normalizeTimeInput(e.target.value);
+                          if (n !== e.target.value) {
+                            setValue(field, n, { shouldValidate: true });
+                          }
+                          return reg.onBlur(e);
+                        },
+                      };
+                    })()}
                     disabled={completed}
+                    readOnly={!timingIncorrect}
                     style={{
                       padding: 8,
+                      ...(!timingIncorrect
+                        ? { color: "#64748b", cursor: "not-allowed" }
+                        : {}),
                       border: hasError(`l2-phase-${i}-trueEnd`)
                         ? "1px solid var(--danger-line)"
                         : timingIncorrect || isHot(`level2.phases.${i}.trueEndTime`)
@@ -1312,7 +1376,7 @@ export function GradingFormPanel({
                         ? "var(--danger-bg)"
                         : timingIncorrect
                           ? "var(--accent-mist)"
-                          : undefined,
+                          : "#f1f5f9",
                     }}
                   />
                 </label>
@@ -1327,12 +1391,15 @@ export function GradingFormPanel({
         {(() => {
           const watchedPhases = watch("level2.phases") ?? [];
           const metrics = computeLevel2TemporalMetrics(
-            l2.phases.map((p, i) => ({
-              aiStartTime: p.aiStartTime,
-              aiEndTime: p.aiEndTime,
-              trueStartTime: watchedPhases[i]?.trueStartTime ?? "",
-              trueEndTime: watchedPhases[i]?.trueEndTime ?? "",
-            })),
+            l2.phases.map((p, i) => {
+              const eff = effectivePhaseTrueTimes(watchedPhases[i], p);
+              return {
+                aiStartTime: p.aiStartTime,
+                aiEndTime: p.aiEndTime,
+                trueStartTime: eff.start,
+                trueEndTime: eff.end,
+              };
+            }),
           );
           const contentMetrics = computeLevel2ContentMetrics(
             watchedPhases.map((phase) => ({
@@ -1545,6 +1612,17 @@ mAP@IoU = (1/|T|) Σ_τ P(τ)`}
             </label>
           </fieldset>
         </FieldAnchor>
+
+        <div
+          className="notice notice-info"
+          style={{ margin: "4px 0 10px", fontSize: 13, lineHeight: 1.5 }}
+        >
+          <strong>Note:</strong> If no further steps are needed (the procedure is
+          complete) and the AI also predicts no further steps, mark{" "}
+          <strong>Next Action = Correct</strong>,{" "}
+          <strong>Nomenclature = Correct</strong> and{" "}
+          <strong>Safety Check = Pass</strong>.
+        </div>
 
         <FieldAnchor
           id="l3-nextAction"

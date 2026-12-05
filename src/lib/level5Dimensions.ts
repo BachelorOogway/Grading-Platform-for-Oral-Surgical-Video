@@ -242,17 +242,26 @@ export type Level5GlobalMetrics = {
   overallMean: number | null;
   overallSd: number | null;
   videoCount: number;
+  /**
+   * Videos where ≥1 expert marked Level 5 auto-fail.
+   * A video is auto-fail if any of its complete expert forms has autoFail=true.
+   */
+  autoFailVideoCount: number;
+  /** autoFailVideoCount / videoCount */
+  autoFailVideoRate: number | null;
   perVideo: Level5VideoScoreStats[];
 };
 
 /**
  * Per-video mean/SD of Level 5 report scores, plus overall mean/SD
  * across every expert form that has a complete Level 5 score.
+ * Video-level auto-fail: any expert marking auto-fail flags the video.
  */
 export function computeLevel5GlobalMetrics(
   rows: Array<{ videoOutputId?: string; gradingData: unknown }>,
 ): Level5GlobalMetrics {
   const byVideo = new Map<string, number[]>();
+  const autoFailByVideo = new Map<string, boolean>();
   const allScores: number[] = [];
 
   for (const r of rows) {
@@ -266,6 +275,8 @@ export function computeLevel5GlobalMetrics(
     const list = byVideo.get(vid) ?? [];
     list.push(score);
     byVideo.set(vid, list);
+    if (summary.autoFail) autoFailByVideo.set(vid, true);
+    else if (!autoFailByVideo.has(vid)) autoFailByVideo.set(vid, false);
   }
 
   const perVideo: Level5VideoScoreStats[] = [...byVideo.entries()]
@@ -282,12 +293,20 @@ export function computeLevel5GlobalMetrics(
       }),
     );
 
+  let autoFailVideoCount = 0;
+  for (const flagged of autoFailByVideo.values()) {
+    if (flagged) autoFailVideoCount += 1;
+  }
+  const videoCount = perVideo.length;
+
   return {
     formCount: rows.length,
     labeledFormCount: allScores.length,
     overallMean: meanOf(allScores),
     overallSd: sampleStdDev(allScores),
-    videoCount: perVideo.length,
+    videoCount,
+    autoFailVideoCount,
+    autoFailVideoRate: videoCount > 0 ? autoFailVideoCount / videoCount : null,
     perVideo,
   };
 }

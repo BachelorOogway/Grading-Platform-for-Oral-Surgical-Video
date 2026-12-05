@@ -1,3 +1,91 @@
+/** Strict HH:MM:SS (00–23 : 00–59 : 00–59). */
+export const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/;
+
+/**
+ * Tidy a typed time: trim, turn full-width colons into ":", and zero-pad a
+ * three-part H:M:S ("0:6:5" → "00:06:05"). Anything else is returned trimmed
+ * so validation can reject it (we never guess mm:ss vs hh:mm).
+ */
+export function normalizeTimeInput(raw: unknown): string {
+  const s = String(raw ?? "")
+    .trim()
+    .replace(/[：﹕꞉]/g, ":");
+  const m = /^(\d{1,2}):(\d{1,2}):(\d{1,2})$/.exec(s);
+  if (!m) return s;
+  const pad = (x: string) => x.padStart(2, "0");
+  return `${pad(m[1])}:${pad(m[2])}:${pad(m[3])}`;
+}
+
+function isCorrectChoice(v: unknown): boolean {
+  return v === true || v === "correct";
+}
+
+/**
+ * Times that count as the expert's "true" interval for a phase:
+ * - segmentation marked correct → exactly the AI times
+ * - otherwise → the expert's (normalized) entry
+ */
+export function effectivePhaseTrueTimes(
+  phase:
+    | {
+        segmentationCorrect?: unknown;
+        trueStartTime?: unknown;
+        trueEndTime?: unknown;
+      }
+    | null
+    | undefined,
+  ai: { aiStartTime: string; aiEndTime: string },
+): { start: string; end: string } {
+  if (isCorrectChoice(phase?.segmentationCorrect)) {
+    return { start: ai.aiStartTime, end: ai.aiEndTime };
+  }
+  return {
+    start: normalizeTimeInput(phase?.trueStartTime),
+    end: normalizeTimeInput(phase?.trueEndTime),
+  };
+}
+
+/**
+ * Server-side guard for a saved grading payload's Level 2 phases.
+ * Returns human-readable errors (empty when everything is acceptable).
+ */
+export function validateLevel2PhaseTimes(level2: unknown): string[] {
+  const phases = (level2 as { phases?: unknown } | null | undefined)?.phases;
+  if (!Array.isArray(phases)) return [];
+  const errors: string[] = [];
+  phases.forEach((raw, i) => {
+    const p = (raw ?? {}) as Record<string, unknown>;
+    const label = `Phase ${i + 1}`;
+    const start = String(p.trueStartTime ?? "");
+    const end = String(p.trueEndTime ?? "");
+    if (isCorrectChoice(p.segmentationCorrect)) {
+      if (
+        start !== String(p.aiStartTime ?? "") ||
+        end !== String(p.aiEndTime ?? "")
+      ) {
+        errors.push(
+          `${label}: segmentation is marked correct, so true times must equal the AI times`,
+        );
+      }
+      return;
+    }
+    if (!TIME_RE.test(start)) {
+      errors.push(`${label}: True Start must be HH:MM:SS`);
+    }
+    if (!TIME_RE.test(end)) {
+      errors.push(`${label}: True End must be HH:MM:SS`);
+    }
+    if (TIME_RE.test(start) && TIME_RE.test(end)) {
+      const s = timeToSeconds(start);
+      const e = timeToSeconds(end);
+      if (s != null && e != null && e <= s) {
+        errors.push(`${label}: True End must be later than True Start`);
+      }
+    }
+  });
+  return errors;
+}
+
 /** HH:MM:SS -> seconds */
 export function timeToSeconds(t: string): number | null {
   const m = /^(\d{2}):(\d{2}):(\d{2})$/.exec((t ?? "").trim());
@@ -106,6 +194,13 @@ export type Level2ContentMetrics = {
   contentMisrecognitionRate: number | null;
 };
 
+export type Level2SegmentationMetrics = {
+  total: number;
+  segmentationCorrectCount: number;
+  /** #phases marked segmentationCorrect / N */
+  segmentationCorrectRate: number | null;
+};
+
 /**
  * Content metrics over 1:1 phases:
  * accuracy = #contentCorrect / N
@@ -154,5 +249,29 @@ export function computeLevel2ContentMetrics(
     contentHallucinationRate: total > 0 ? contentHallucinationCount / total : null,
     contentMisrecognitionRate:
       total > 0 ? contentMisrecognitionCount / total : null,
+  };
+}
+
+/**
+ * Segmentation metrics over 1:1 phases:
+ * rate = #segmentationCorrect / N
+ */
+export function computeLevel2SegmentationMetrics(
+  phases: Array<{
+    segmentationCorrect?: string | boolean | null;
+  }>,
+): Level2SegmentationMetrics {
+  const total = phases.length;
+  let segmentationCorrectCount = 0;
+  for (const p of phases) {
+    const ok =
+      p.segmentationCorrect === true || p.segmentationCorrect === "correct";
+    if (ok) segmentationCorrectCount += 1;
+  }
+  return {
+    total,
+    segmentationCorrectCount,
+    segmentationCorrectRate:
+      total > 0 ? segmentationCorrectCount / total : null,
   };
 }

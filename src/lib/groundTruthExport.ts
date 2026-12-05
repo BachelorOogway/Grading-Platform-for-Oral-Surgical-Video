@@ -12,6 +12,7 @@ import {
 } from "@/lib/categoricalFields";
 import {
   computeLevel2ContentMetrics,
+  computeLevel2SegmentationMetrics,
   computeLevel2TemporalMetrics,
   temporalIoU,
   timeToSeconds,
@@ -296,6 +297,11 @@ export function buildConsensusGrading(
         phaseErrorType: p?.phaseErrorType,
       })),
     );
+    const seg = computeLevel2SegmentationMetrics(
+      phases.map((p: any) => ({
+        segmentationCorrect: p?.segmentationCorrect,
+      })),
+    );
     base.level2.metrics = {
       meanTemporalIoU: temporal.meanTemporalIoU,
       mapAtIoU: temporal.mapAtIoU,
@@ -306,6 +312,9 @@ export function buildConsensusGrading(
       contentHallucinationCount: content.contentHallucinationCount,
       contentMisrecognitionCount: content.contentMisrecognitionCount,
       contentTotalCount: content.total,
+      segmentationCorrectCount: seg.segmentationCorrectCount,
+      segmentationCorrectRate: seg.segmentationCorrectRate,
+      segmentationTotalCount: seg.total,
       perPhaseIoU: temporal.perPhaseIoU,
     };
   }
@@ -353,9 +362,254 @@ export function buildConsensusGrading(
   };
 }
 
+/** Merge expert notes into one cell: `expertId: note | expertId: note`. */
+export function mergeExpertNotes(
+  items: Array<{ expertId: string; note: unknown }>,
+): string {
+  return items
+    .map((x) => ({
+      expertId: String(x.expertId ?? "").trim(),
+      note: String(x.note ?? "").trim(),
+    }))
+    .filter((x) => x.expertId && x.note)
+    .map((x) => `${x.expertId}: ${x.note}`)
+    .join(" | ");
+}
+
+/** Video-level auto-fail: true if any expert form marked Level 5 auto-fail. */
+export function videoAutoFailAny(gradings: unknown[]): boolean {
+  return gradings.some((g) => level5ScoreFromGrading(g).autoFail);
+}
+
+function rowFromExpertGrading(
+  videoOutputId: string,
+  expertId: string,
+  submittedAt: string,
+  gd: any,
+  parsed: any,
+  videoMeta: {
+    expertIdsOnVideo: string[];
+    safetyNotesMerged: string;
+    videoAutoFail: boolean;
+    structuresMerged: string[] | null;
+    phasesTimingConsensus: Array<{
+      index: number;
+      trueStart: string;
+      trueEnd: string;
+      temporalIoU: number | null;
+    }>;
+  },
+): unknown[] {
+  const l1 = gd.level1 ?? {};
+  const l2 = gd.level2 ?? {};
+  const l3 = gd.level3 ?? {};
+  const l4 = gd.level4 ?? {};
+  const l2m = l2.metrics ?? {};
+
+  const procedureFinal =
+    l1.procedureType ??
+    (l1.procedureTypeCorrect
+      ? parsed.level1?.procedureType
+      : l1.procedureTypeCorrection) ??
+    "";
+  const procedureSource = l1.procedureTypeCorrect
+    ? "ai"
+    : l1.procedureTypeCorrection
+      ? "expert"
+      : "";
+
+  const structures: any[] = Array.isArray(l1.structures) ? l1.structures : [];
+  const structuresFinal = structures
+    .filter((s) => s?.correct === true || s?.finalName)
+    .map((s) => ({
+      aiName: s.name,
+      finalName: s.finalName ?? s.name,
+      source: s.correct ? "ai" : "expert",
+    }));
+  const structuresRemoved = structures
+    .filter(
+      (s) =>
+        s?.correct === false && s?.incorrectReason === "hallucination_absent",
+    )
+    .map((s) => s.name);
+
+  const instruments: any[] = Array.isArray(l1.instruments)
+    ? l1.instruments
+    : [];
+  const instrumentsFinal = instruments
+    .filter((s) => s?.correct === true || s?.finalName)
+    .map((s) => ({
+      aiName: s.name,
+      finalName: s.finalName ?? s.name,
+      source: s.correct ? "ai" : "expert",
+    }));
+  const instrumentsRemoved = instruments
+    .filter(
+      (s) =>
+        s?.correct === false && s?.incorrectReason === "hallucination_absent",
+    )
+    .map((s) => s.name);
+
+  const missedInstruments = missedInstrumentNames(gd);
+
+  const spatialFinal =
+    l1.spatialPositioning ??
+    (l1.spatialPositioningCorrect
+      ? parsed.level1?.spatialPositioning
+      : l1.spatialPositioningCorrection) ??
+    "";
+  const spatialSource = l1.spatialPositioningCorrect
+    ? "ai"
+    : l1.spatialPositioningCorrection
+      ? "expert"
+      : "";
+
+  const phases: any[] = Array.isArray(l2.phases) ? l2.phases : [];
+  const phasesFinal = phases.map((p, i) => ({
+    index: i + 1,
+    aiDescription: p.description,
+    finalDescription: p.finalDescription ?? p.description,
+    aiStart: p.aiStartTime ?? "",
+    aiEnd: p.aiEndTime ?? "",
+    trueStart: p.trueStartTime || p.aiStartTime || "",
+    trueEnd: p.trueEndTime || p.aiEndTime || "",
+    temporalIoU: p.temporalIoU ?? null,
+    segmentationCorrect: p.segmentationCorrect === true,
+    contentCorrect: p.contentCorrect === true,
+    contentSource: p.contentCorrect ? "ai" : "expert",
+    phaseErrorType: p.phaseErrorType ?? null,
+    timingAdjusted:
+      Boolean(p.trueStartTime || p.trueEndTime) &&
+      (p.trueStartTime !== p.aiStartTime || p.trueEndTime !== p.aiEndTime),
+  }));
+
+  const phasesTiming = phases.map((p, i) => ({
+    index: i + 1,
+    trueStart: p.trueStartTime || p.aiStartTime || "",
+    trueEnd: p.trueEndTime || p.aiEndTime || "",
+    temporalIoU: p.temporalIoU ?? null,
+  }));
+
+  const missedPhases: string[] = Array.isArray(l2.missedPhases)
+    ? l2.missedPhases.filter((x: unknown) => String(x ?? "").trim())
+    : [];
+
+  const nextActionFinal =
+    l3.nextAction ??
+    (l3.nextActionAccurate
+      ? parsed.level3?.nextActionPrediction
+      : l3.nextActionCorrection) ??
+    "";
+  const nextActionSource = l3.nextActionAccurate
+    ? "ai"
+    : l3.nextActionCorrection
+      ? "expert"
+      : "";
+
+  const l4Dims: any[] = Array.isArray(l4.dimensions) ? l4.dimensions : [];
+  const l4ByKey = new Map<string, any>();
+  for (const d of l4Dims) {
+    if (d?.key) l4ByKey.set(String(d.key), d);
+  }
+  const l4Cols = LEVEL4_DIMENSIONS.map((def) => {
+    const d = l4ByKey.get(def.key);
+    return d?.expertScore ?? "";
+  });
+
+  const l5 = level5ScoreFromGrading(gd);
+  const l5gd = gd.level5 ?? {};
+  const segRate =
+    typeof l2m.segmentationCorrectRate === "number"
+      ? l2m.segmentationCorrectRate
+      : computeLevel2SegmentationMetrics(
+          phases.map((p) => ({
+            segmentationCorrect: p?.segmentationCorrect,
+          })),
+        ).segmentationCorrectRate;
+
+  return [
+    videoOutputId,
+    expertId,
+    videoMeta.expertIdsOnVideo.join("|"),
+    submittedAt,
+    procedureFinal,
+    procedureSource,
+    JSON.stringify(structuresFinal),
+    JSON.stringify(videoMeta.structuresMerged ?? []),
+    JSON.stringify(structuresRemoved),
+    l1.structureCorrectCount ?? "",
+    l1.structureTotalCount ?? structures.length,
+    l1.structurePrecision ?? "",
+    l1.structureHallucinationRate ?? "",
+    l1.structureMisrecognitionRate ?? "",
+    JSON.stringify(instrumentsFinal),
+    JSON.stringify(instrumentsRemoved),
+    JSON.stringify(missedInstruments),
+    missedInstruments.length,
+    l1.instrumentCorrectCount ?? "",
+    l1.instrumentTotalCount ?? instruments.length,
+    l1.instrumentPrecision ?? "",
+    l1.instrumentRecall ?? "",
+    l1.instrumentF1 ?? "",
+    l1.instrumentHallucinationRate ?? "",
+    l1.instrumentMisrecognitionRate ?? "",
+    spatialFinal,
+    spatialSource,
+    JSON.stringify(phasesFinal),
+    JSON.stringify(phasesTiming),
+    JSON.stringify(videoMeta.phasesTimingConsensus),
+    JSON.stringify(missedPhases),
+    missedPhases.length,
+    l2.missedStepsFinal ?? l2.missedStepsCorrection ?? "",
+    l2m.meanTemporalIoU ?? "",
+    l2m.mapAtIoU ?? "",
+    l2m.contentAccuracy ?? "",
+    l2m.contentHallucinationRate ?? "",
+    l2m.contentMisrecognitionRate ?? "",
+    segRate ?? "",
+    nextActionFinal,
+    nextActionSource,
+    l3.nomenclatureCorrection ?? "",
+    l3.nomenclatureStandardized === true
+      ? "correct"
+      : l3.nomenclatureStandardized === false
+        ? "incorrect"
+        : "",
+    l3.surgeryCompleted === true
+      ? "yes"
+      : l3.surgeryCompleted === false
+        ? "no"
+        : "",
+    l3.safetyCheckPass === true
+      ? "pass"
+      : l3.safetyCheckPass === false
+        ? "fail"
+        : "",
+    String(l3.hallucinationNotes ?? ""),
+    videoMeta.safetyNotesMerged,
+    ...l4Cols,
+    String(l5gd.report || parsed.level5?.report || ""),
+    l5.reportScore,
+    l5.maxTotal,
+    l5.autoFail ? "yes" : "no",
+    videoMeta.videoAutoFail ? "yes" : "no",
+    l5.dimensionSum,
+    String(l5gd.autoFailRemarks ?? ""),
+    ...LEVEL5_DIMENSIONS.flatMap((d) => {
+      const row = l5.byKey[d.key];
+      return [
+        row?.score ?? "",
+        (row?.errors ?? []).join("|"),
+        row?.remarks ?? "",
+      ];
+    }),
+  ];
+}
+
 /**
- * Build per-video ground truth CSV: one row per video with all metrics,
- * including Level 2 timing (averaged + contiguous when within 3s).
+ * Ground-truth CSV: one row per expert per video (all three experts kept
+ * separately). Shared video-level columns include merged Safety notes and
+ * video auto-fail (any expert). Consensus phase timing is also attached.
  */
 export function buildGroundTruthCsv(rows: GroundTruthRowInput[]): string {
   const byVideo = new Map<string, GroundTruthRowInput[]>();
@@ -369,7 +623,8 @@ export function buildGroundTruthCsv(rows: GroundTruthRowInput[]): string {
 
   const headers = [
     "videoOutputId",
-    "expertIds",
+    "expertId",
+    "expertIds_on_video",
     "submittedAt",
     "procedure_type_final",
     "procedure_type_source",
@@ -396,6 +651,7 @@ export function buildGroundTruthCsv(rows: GroundTruthRowInput[]): string {
     "spatial_positioning_source",
     "phases_final_json",
     "phases_timing_json",
+    "phases_timing_consensus_json",
     "missed_phases_json",
     "missed_phases_count",
     "missed_steps_final",
@@ -404,20 +660,27 @@ export function buildGroundTruthCsv(rows: GroundTruthRowInput[]): string {
     "l2_content_accuracy",
     "l2_content_hallucination_rate",
     "l2_content_misrecognition_rate",
+    "l2_segmentation_correct_rate",
     "next_action_final",
     "next_action_source",
     "nomenclature_correction",
+    "nomenclature_standardized",
     "surgery_completed_expert",
     "safety_check_pass",
+    "safety_check_notes",
+    "safety_check_notes_merged",
     ...l4Headers,
     "l5_report",
     "l5_report_score",
     "l5_max_total",
     "l5_auto_fail",
+    "l5_video_auto_fail",
     "l5_dimension_sum",
+    "l5_auto_fail_remarks",
     ...LEVEL5_DIMENSIONS.flatMap((d) => [
       `l5_${d.key}_score`,
       `l5_${d.key}_errors`,
+      `l5_${d.key}_remarks`,
     ]),
   ];
 
@@ -427,196 +690,58 @@ export function buildGroundTruthCsv(rows: GroundTruthRowInput[]): string {
   for (const videoOutputId of videos) {
     const group = byVideo.get(videoOutputId)!;
     const consensus = buildConsensusGrading(group);
-    if (!consensus) continue;
-
-    const gd = consensus.grading;
-    const parsed = asObject(group[0]?.parsedData);
-
-    const l1 = gd.level1 ?? {};
-    const l2 = gd.level2 ?? {};
-    const l3 = gd.level3 ?? {};
-    const l4 = gd.level4 ?? {};
-    const l2m = l2.metrics ?? {};
-
-    const procedureFinal =
-      l1.procedureType ??
-      (l1.procedureTypeCorrect
-        ? parsed.level1?.procedureType
-        : l1.procedureTypeCorrection) ??
-      "";
-    const procedureSource = l1.procedureTypeCorrect
-      ? "ai"
-      : l1.procedureTypeCorrection
-        ? "expert"
-        : "";
-
-    const structures: any[] = Array.isArray(l1.structures) ? l1.structures : [];
-    const structuresFinal = structures
-      .filter((s) => s?.correct === true || s?.finalName)
-      .map((s) => ({
-        aiName: s.name,
-        finalName: s.finalName ?? s.name,
-        source: s.correct ? "ai" : "expert",
-      }));
-    const structuresRemoved = structures
-      .filter(
-        (s) =>
-          s?.correct === false && s?.incorrectReason === "hallucination_absent",
-      )
-      .map((s) => s.name);
-
-    const instruments: any[] = Array.isArray(l1.instruments)
-      ? l1.instruments
+    const consensusPhases = Array.isArray(consensus?.grading?.level2?.phases)
+      ? consensus!.grading.level2.phases
       : [];
-    const instrumentsFinal = instruments
-      .filter((s) => s?.correct === true || s?.finalName)
-      .map((s) => ({
-        aiName: s.name,
-        finalName: s.finalName ?? s.name,
-        source: s.correct ? "ai" : "expert",
-      }));
-    const instrumentsRemoved = instruments
-      .filter(
-        (s) =>
-          s?.correct === false && s?.incorrectReason === "hallucination_absent",
-      )
-      .map((s) => s.name);
-
-    const missedInstruments = missedInstrumentNames(gd);
-
-    const spatialFinal =
-      l1.spatialPositioning ??
-      (l1.spatialPositioningCorrect
-        ? parsed.level1?.spatialPositioning
-        : l1.spatialPositioningCorrection) ??
-      "";
-    const spatialSource = l1.spatialPositioningCorrect
-      ? "ai"
-      : l1.spatialPositioningCorrection
-        ? "expert"
-        : "";
-
-    const phases: any[] = Array.isArray(l2.phases) ? l2.phases : [];
-    const phasesFinal = phases.map((p, i) => ({
-      index: i + 1,
-      aiDescription: p.description,
-      finalDescription: p.finalDescription ?? p.description,
-      aiStart: p.aiStartTime ?? "",
-      aiEnd: p.aiEndTime ?? "",
-      trueStart: p.trueStartTime || p.aiStartTime || "",
-      trueEnd: p.trueEndTime || p.aiEndTime || "",
-      temporalIoU: p.temporalIoU ?? null,
-      segmentationCorrect: p.segmentationCorrect === true,
-      contentCorrect: p.contentCorrect === true,
-      contentSource: p.contentCorrect ? "ai" : "expert",
-      phaseErrorType: p.phaseErrorType ?? null,
-      timingAdjusted:
-        Boolean(p.trueStartTime || p.trueEndTime) &&
-        (p.trueStartTime !== p.aiStartTime || p.trueEndTime !== p.aiEndTime),
-    }));
-
-    const phasesTiming = phases.map((p, i) => ({
+    const phasesTimingConsensus = consensusPhases.map((p: any, i: number) => ({
       index: i + 1,
       trueStart: p.trueStartTime || p.aiStartTime || "",
       trueEnd: p.trueEndTime || p.aiEndTime || "",
       temporalIoU: p.temporalIoU ?? null,
     }));
 
-    const missedPhases: string[] = Array.isArray(l2.missedPhases)
-      ? l2.missedPhases.filter((x: unknown) => String(x ?? "").trim())
-      : [];
+    const safetyNotesMerged = mergeExpertNotes(
+      group.map((r) => ({
+        expertId: r.expertId,
+        note: asObject(r.gradingData)?.level3?.hallucinationNotes,
+      })),
+    );
+    const videoAutoFail = videoAutoFailAny(
+      group.map((r) => r.gradingData),
+    );
+    const expertIdsOnVideo = [
+      ...new Set(group.map((r) => r.expertId)),
+    ].sort();
 
-    const nextActionFinal =
-      l3.nextAction ??
-      (l3.nextActionAccurate
-        ? parsed.level3?.nextActionPrediction
-        : l3.nextActionCorrection) ??
-      "";
-    const nextActionSource = l3.nextActionAccurate
-      ? "ai"
-      : l3.nextActionCorrection
-        ? "expert"
-        : "";
-
-    const l4Dims: any[] = Array.isArray(l4.dimensions) ? l4.dimensions : [];
-    const l4ByKey = new Map<string, any>();
-    for (const d of l4Dims) {
-      if (d?.key) l4ByKey.set(String(d.key), d);
-    }
-
-    const l4Cols = LEVEL4_DIMENSIONS.map((def) => {
-      const d = l4ByKey.get(def.key);
-      return d?.expertScore ?? "";
+    const sortedExperts = [...group].sort((a, b) => {
+      const tA = Date.parse(a.submittedAt) || 0;
+      const tB = Date.parse(b.submittedAt) || 0;
+      if (tA !== tB) return tA - tB;
+      return a.expertId.localeCompare(b.expertId);
     });
 
-    const l5 = level5ScoreFromGrading(gd);
-    const l5gd = gd.level5 ?? {};
-
-    lines.push(
-      [
-        videoOutputId,
-        consensus.expertIds.join("|"),
-        consensus.submittedAt,
-        procedureFinal,
-        procedureSource,
-        JSON.stringify(structuresFinal),
-        JSON.stringify(consensus.structuresMerged ?? []),
-        JSON.stringify(structuresRemoved),
-        l1.structureCorrectCount ?? "",
-        l1.structureTotalCount ?? structures.length,
-        l1.structurePrecision ?? "",
-        l1.structureHallucinationRate ?? "",
-        l1.structureMisrecognitionRate ?? "",
-        JSON.stringify(instrumentsFinal),
-        JSON.stringify(instrumentsRemoved),
-        JSON.stringify(missedInstruments),
-        missedInstruments.length,
-        l1.instrumentCorrectCount ?? "",
-        l1.instrumentTotalCount ?? instruments.length,
-        l1.instrumentPrecision ?? "",
-        l1.instrumentRecall ?? "",
-        l1.instrumentF1 ?? "",
-        l1.instrumentHallucinationRate ?? "",
-        l1.instrumentMisrecognitionRate ?? "",
-        spatialFinal,
-        spatialSource,
-        JSON.stringify(phasesFinal),
-        JSON.stringify(phasesTiming),
-        JSON.stringify(missedPhases),
-        missedPhases.length,
-        l2.missedStepsFinal ?? l2.missedStepsCorrection ?? "",
-        l2m.meanTemporalIoU ?? "",
-        l2m.mapAtIoU ?? "",
-        l2m.contentAccuracy ?? "",
-        l2m.contentHallucinationRate ?? "",
-        l2m.contentMisrecognitionRate ?? "",
-        nextActionFinal,
-        nextActionSource,
-        l3.nomenclatureCorrection ?? "",
-        l3.surgeryCompleted === true
-          ? "yes"
-          : l3.surgeryCompleted === false
-            ? "no"
-            : "",
-        l3.safetyCheckPass === true
-          ? "pass"
-          : l3.safetyCheckPass === false
-            ? "fail"
-            : "",
-        ...l4Cols,
-        String(l5gd.report || parsed.level5?.report || ""),
-        l5.reportScore,
-        l5.maxTotal,
-        l5.autoFail ? "yes" : "no",
-        l5.dimensionSum,
-        ...LEVEL5_DIMENSIONS.flatMap((d) => {
-          const row = l5.byKey[d.key];
-          return [row?.score ?? "", (row?.errors ?? []).join("|")];
-        }),
-      ]
-        .map(csvEscape)
-        .join(","),
-    );
+    for (const row of sortedExperts) {
+      const gd = asObject(row.gradingData);
+      const parsed = asObject(row.parsedData);
+      lines.push(
+        rowFromExpertGrading(
+          videoOutputId,
+          row.expertId,
+          row.submittedAt,
+          gd,
+          parsed,
+          {
+            expertIdsOnVideo,
+            safetyNotesMerged,
+            videoAutoFail,
+            structuresMerged: consensus?.structuresMerged ?? null,
+            phasesTimingConsensus,
+          },
+        )
+          .map(csvEscape)
+          .join(","),
+      );
+    }
   }
 
   return lines.join("\n");

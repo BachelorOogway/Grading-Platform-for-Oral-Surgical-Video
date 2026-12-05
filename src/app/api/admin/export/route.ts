@@ -15,6 +15,13 @@ import {
   LEVEL5_DIMENSIONS,
   level5ScoreFromGrading,
 } from "@/lib/level5Dimensions";
+import {
+  computeLevel2SegmentationMetrics,
+} from "@/lib/temporalMetrics";
+import {
+  mergeExpertNotes,
+  videoAutoFailAny,
+} from "@/lib/groundTruthExport";
 import { requireAdmin } from "@/lib/adminAuth";
 
 function csvEscape(value: unknown) {
@@ -143,6 +150,8 @@ function globalSummaryLines(m: GlobalGradingMetrics): string[] {
   const l2 = m.level2;
   const l3 = m.level3;
   const l4 = m.level4;
+  const p1 = m.pooled.level1;
+  const p2 = m.pooled.level2;
   const rows: Array<[string, string, unknown, unknown, unknown]> = [
     ["global", "form_count", m.formCount, "", ""],
     [
@@ -173,6 +182,95 @@ function globalSummaryLines(m: GlobalGradingMetrics): string[] {
       l2.contentCorrectCount,
       l2.contentLabeledCount,
     ],
+    // ---- Pooled (Σ/Σ) Level 1 ----
+    [
+      "level1_pooled",
+      "structure_precision",
+      p1.structurePrecision,
+      p1.structureCorrect,
+      p1.structureTotal,
+    ],
+    [
+      "level1_pooled",
+      "structure_hallucination_rate",
+      p1.structureHallucinationRate,
+      p1.structureHallucination,
+      p1.structureTotal,
+    ],
+    [
+      "level1_pooled",
+      "structure_misrecognition_rate",
+      p1.structureMisrecognitionRate,
+      p1.structureMisrecognition,
+      p1.structureTotal,
+    ],
+    [
+      "level1_pooled",
+      "instrument_precision",
+      p1.instrumentPrecision,
+      p1.instrumentCorrect,
+      p1.instrumentTotal,
+    ],
+    [
+      "level1_pooled",
+      "instrument_recall",
+      p1.instrumentRecall,
+      p1.instrumentCorrect,
+      p1.instrumentCorrect + p1.instrumentMissed,
+    ],
+    ["level1_pooled", "instrument_f1", p1.instrumentF1, "", ""],
+    [
+      "level1_pooled",
+      "instrument_hallucination_rate",
+      p1.instrumentHallucinationRate,
+      p1.instrumentHallucination,
+      p1.instrumentTotal,
+    ],
+    [
+      "level1_pooled",
+      "instrument_misrecognition_rate",
+      p1.instrumentMisrecognitionRate,
+      p1.instrumentMisrecognition,
+      p1.instrumentTotal,
+    ],
+    // ---- Pooled (Σ/Σ) Level 2 ----
+    ["level2_pooled", "phase_total", p2.phaseTotal, "", ""],
+    [
+      "level2_pooled",
+      "mean_temporal_iou",
+      p2.meanTemporalIoU,
+      "",
+      p2.iouPhaseCount,
+    ],
+    ["level2_pooled", "map_at_iou", p2.mapAtIoU, "", p2.phaseTotal],
+    [
+      "level2_pooled",
+      "content_accuracy",
+      p2.contentAccuracy,
+      p2.contentCorrect,
+      p2.phaseTotal,
+    ],
+    [
+      "level2_pooled",
+      "content_hallucination_rate",
+      p2.contentHallucinationRate,
+      p2.contentHallucination,
+      p2.phaseTotal,
+    ],
+    [
+      "level2_pooled",
+      "content_misrecognition_rate",
+      p2.contentMisrecognitionRate,
+      p2.contentMisrecognition,
+      p2.phaseTotal,
+    ],
+    [
+      "level2_pooled",
+      "segmentation_correct_rate",
+      p2.segmentationCorrectRate,
+      p2.segmentationCorrect,
+      p2.phaseTotal,
+    ],
     ["level3_global", "exit_eligible_count", l3.exitEligibleCount, "", ""],
     ["level3_global", "incomplete_expert_count", l3.incompleteExpertCount, "", ""],
     [
@@ -193,22 +291,22 @@ function globalSummaryLines(m: GlobalGradingMetrics): string[] {
       "level3_global",
       "global_precision",
       l3.globalPrecision,
-      "",
-      l3.incompleteExpertCount,
+      l3.nextActionCorrectCount,
+      l3.nextActionLabeledCount,
     ],
     [
       "level3_global",
       "nomenclature_accuracy",
       l3.nomenclatureAccuracy,
-      "",
-      l3.incompleteExpertCount,
+      l3.nomenclatureCorrectCount,
+      l3.nomenclatureLabeledCount,
     ],
     [
       "level3_global",
       "safety_fail_rate",
       l3.safetyFailRate,
-      "",
-      l3.incompleteExpertCount,
+      l3.safetyFailCount,
+      l3.safetyLabeledCount,
     ],
     [
       "level3_global",
@@ -295,6 +393,20 @@ function globalSummaryLines(m: GlobalGradingMetrics): string[] {
       "",
       "",
     ],
+    [
+      "level5_global",
+      "auto_fail_video_count",
+      m.level5.autoFailVideoCount,
+      "",
+      m.level5.videoCount,
+    ],
+    [
+      "level5_global",
+      "auto_fail_video_rate",
+      m.level5.autoFailVideoRate,
+      m.level5.autoFailVideoCount,
+      m.level5.videoCount,
+    ],
     ...m.level5.perVideo.flatMap(
       (v): Array<[string, string, unknown, unknown, unknown]> => [
         [
@@ -355,6 +467,38 @@ export async function GET(req: Request) {
     return level3SignalsFromGradingData(r.gradingData, aiCompleted);
   });
 
+  // Per-video merged Safety notes and any-expert auto-fail.
+  const byVideo = new Map<
+    string,
+    Array<{ expertId: string; gradingData: unknown }>
+  >();
+  for (const r of results) {
+    const vid = r.taskAssignment.aiOutput.videoOutputId;
+    const list = byVideo.get(vid) ?? [];
+    list.push({
+      expertId: r.taskAssignment.expert.expertId,
+      gradingData: r.gradingData,
+    });
+    byVideo.set(vid, list);
+  }
+  const safetyNotesMergedByVideo = new Map<string, string>();
+  const videoAutoFailByVideo = new Map<string, boolean>();
+  for (const [vid, list] of byVideo) {
+    safetyNotesMergedByVideo.set(
+      vid,
+      mergeExpertNotes(
+        list.map((x) => ({
+          expertId: x.expertId,
+          note: parseGradingData(x.gradingData)?.level3?.hallucinationNotes,
+        })),
+      ),
+    );
+    videoAutoFailByVideo.set(
+      vid,
+      videoAutoFailAny(list.map((x) => x.gradingData)),
+    );
+  }
+
   const headers = [
     "videoOutputId",
     "expertId",
@@ -379,6 +523,7 @@ export async function GET(req: Request) {
     "content_accuracy",
     "content_hallucination_rate",
     "content_misrecognition_rate",
+    "segmentation_correct_rate",
     "phases_tiou_inputs_json",
     "l2_ai_missed_phases_count",
     "l2_expert_missed_phases_count",
@@ -388,6 +533,8 @@ export async function GET(req: Request) {
     "l3_next_action_accurate",
     "l3_nomenclature_standardized",
     "l3_safety_check_pass",
+    "l3_safety_check_notes",
+    "l3_safety_check_notes_merged",
     ...LEVEL4_DIMENSIONS.flatMap((d) => [
       `l4_${d.key}_ai_score`,
       `l4_${d.key}_expert_score`,
@@ -395,10 +542,13 @@ export async function GET(req: Request) {
     "l5_report_score",
     "l5_max_total",
     "l5_auto_fail",
+    "l5_video_auto_fail",
     "l5_dimension_sum",
+    "l5_auto_fail_remarks",
     ...LEVEL5_DIMENSIONS.flatMap((d) => [
       `l5_${d.key}_score`,
       `l5_${d.key}_errors`,
+      `l5_${d.key}_remarks`,
     ]),
   ];
 
@@ -485,6 +635,10 @@ export async function GET(req: Request) {
       typeof l2.metrics?.contentMisrecognitionRate === "number"
         ? l2.metrics.contentMisrecognitionRate
         : null;
+    let segmentationCorrectRate =
+      typeof l2.metrics?.segmentationCorrectRate === "number"
+        ? l2.metrics.segmentationCorrectRate
+        : null;
 
     if (
       contentAccuracy == null ||
@@ -513,6 +667,13 @@ export async function GET(req: Request) {
         }
       }
     }
+    if (segmentationCorrectRate == null) {
+      segmentationCorrectRate = computeLevel2SegmentationMetrics(
+        phases.map((p) => ({
+          segmentationCorrect: p?.segmentationCorrect,
+        })),
+      ).segmentationCorrectRate;
+    }
 
     const phasesForTiou = phases.map((p) => ({
       aiStartTime: p?.aiStartTime ?? "",
@@ -522,8 +683,13 @@ export async function GET(req: Request) {
       temporalIoU: p?.temporalIoU ?? null,
     }));
 
+    const videoId = ta.aiOutput.videoOutputId;
+    const safetyNotes = String(gd.level3?.hallucinationNotes ?? "");
+    const safetyNotesMerged = safetyNotesMergedByVideo.get(videoId) ?? "";
+    const videoAutoFail = videoAutoFailByVideo.get(videoId) ?? false;
+
     const row = [
-      ta.aiOutput.videoOutputId,
+      videoId,
       ta.expert.expertId,
       r.submittedAt?.toISOString?.() ?? String(r.submittedAt),
       l1sig.procedureTypeCorrect,
@@ -546,6 +712,7 @@ export async function GET(req: Request) {
       contentAccuracy,
       contentHallucinationRate,
       contentMisrecognitionRate,
+      segmentationCorrectRate,
       JSON.stringify(phasesForTiou),
       l2sig.aiMissedPhasesCount,
       l2sig.expertMissedPhasesCount,
@@ -555,19 +722,25 @@ export async function GET(req: Request) {
       l3sig.nextActionAccurate,
       l3sig.nomenclatureStandardized,
       l3sig.safetyCheckPass,
+      safetyNotes,
+      safetyNotesMerged,
       ...l4ScoreCols,
       ...(() => {
         const l5 = level5ScoreFromGrading(gd);
+        const l5gd = gd.level5 ?? {};
         return [
           l5.reportScore,
           l5.maxTotal,
           l5.autoFail ? "yes" : "no",
+          videoAutoFail ? "yes" : "no",
           l5.dimensionSum,
+          String(l5gd.autoFailRemarks ?? ""),
           ...LEVEL5_DIMENSIONS.flatMap((d) => {
             const row = l5.byKey[d.key];
             return [
               row?.score ?? "",
               (row?.errors ?? []).join("|"),
+              row?.remarks ?? "",
             ];
           }),
         ];

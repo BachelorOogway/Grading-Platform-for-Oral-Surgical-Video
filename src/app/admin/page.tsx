@@ -957,6 +957,68 @@ export default function AdminPage() {
         />
 
         <MetricSection
+          title="Level 1 池化指标（Σ/Σ）"
+          lead="把全部评分表的条目合并后统一计算（分子之和 ÷ 分母之和），不是对每张表的比率取平均。Precision = 正确 ÷ (正确+错误)；Recall = 正确 ÷ (正确+漏检)；F1 = 2PR/(P+R)；幻觉 / 误识别率 = 对应错误数 ÷ AI 输出条目总数。"
+          loading={metricsLoading}
+          empty={!globalMetrics || globalMetrics.formCount === 0}
+          summary={
+            globalMetrics
+              ? `评分表 ${globalMetrics.pooled.level1.formCount} · 结构条目 ${globalMetrics.pooled.level1.structureTotal} · 器械条目 ${globalMetrics.pooled.level1.instrumentTotal} · 漏检器械 ${globalMetrics.pooled.level1.instrumentMissed}`
+              : undefined
+          }
+          onRefresh={() => void loadGlobalMetrics()}
+          cards={
+            globalMetrics
+              ? (() => {
+                  const p = globalMetrics.pooled.level1;
+                  return [
+                    {
+                      label: "Structure Precision",
+                      value: formatMetricRate(p.structurePrecision),
+                      hint: `正确 / 总条目 · ${p.structureCorrect}/${p.structureTotal}`,
+                    },
+                    {
+                      label: "Structure Hallucination Rate",
+                      value: formatMetricRate(p.structureHallucinationRate),
+                      hint: `hallucination / 总条目 · ${p.structureHallucination}/${p.structureTotal}`,
+                    },
+                    {
+                      label: "Structure Misrecognition Rate",
+                      value: formatMetricRate(p.structureMisrecognitionRate),
+                      hint: `misrecognition / 总条目 · ${p.structureMisrecognition}/${p.structureTotal}`,
+                    },
+                    {
+                      label: "Instrument Precision",
+                      value: formatMetricRate(p.instrumentPrecision),
+                      hint: `正确 / 总条目 · ${p.instrumentCorrect}/${p.instrumentTotal}`,
+                    },
+                    {
+                      label: "Instrument Recall",
+                      value: formatMetricRate(p.instrumentRecall),
+                      hint: `正确 / (正确+漏检) · ${p.instrumentCorrect}/${p.instrumentCorrect + p.instrumentMissed}`,
+                    },
+                    {
+                      label: "Instrument F1",
+                      value: formatMetricRate(p.instrumentF1),
+                      hint: "2PR / (P+R)，基于池化 Precision 与 Recall",
+                    },
+                    {
+                      label: "Instrument Hallucination Rate",
+                      value: formatMetricRate(p.instrumentHallucinationRate),
+                      hint: `hallucination / 总条目 · ${p.instrumentHallucination}/${p.instrumentTotal}`,
+                    },
+                    {
+                      label: "Instrument Misrecognition Rate",
+                      value: formatMetricRate(p.instrumentMisrecognitionRate),
+                      hint: `misrecognition / 总条目 · ${p.instrumentMisrecognition}/${p.instrumentTotal}`,
+                    },
+                  ];
+                })()
+              : []
+          }
+        />
+
+        <MetricSection
           title="Level 2 全局指标 · Missed Phases"
           lead="对比 AI 与专家的遗漏阶段数量相关（Pearson r），并统计遗漏内容是否正确。"
           loading={metricsLoading}
@@ -991,8 +1053,60 @@ export default function AdminPage() {
         />
 
         <MetricSection
+          title="Level 2 池化指标（Σ/Σ）"
+          lead="把全部评分表的阶段合并后统一计算。mean tIoU 为所有时间有效阶段的平均 IoU；mAP@IoU 对阈值 0.50–0.95（步长 0.05）逐个计算「IoU ≥ 阈值的阶段占比」再取平均，分母为全部阶段（时间无效的阶段计为未命中）；Content / Segmentation 为全部阶段上的占比。"
+          loading={metricsLoading}
+          empty={!globalMetrics || globalMetrics.formCount === 0}
+          summary={
+            globalMetrics
+              ? `评分表 ${globalMetrics.pooled.level2.formCount} · 阶段总数 ${globalMetrics.pooled.level2.phaseTotal} · 时间有效 ${globalMetrics.pooled.level2.iouPhaseCount}`
+              : undefined
+          }
+          onRefresh={() => void loadGlobalMetrics()}
+          cards={
+            globalMetrics
+              ? (() => {
+                  const p = globalMetrics.pooled.level2;
+                  return [
+                    {
+                      label: "Mean tIoU",
+                      value: formatMetricNumber(p.meanTemporalIoU, 3),
+                      hint: `时间有效阶段平均 IoU · n=${p.iouPhaseCount}`,
+                    },
+                    {
+                      label: "mAP@IoU",
+                      value: formatMetricNumber(p.mapAtIoU, 3),
+                      hint: `阈值 0.50:0.05:0.95 · 分母=全部阶段 ${p.phaseTotal}`,
+                    },
+                    {
+                      label: "Segmentation Correct Rate",
+                      value: formatMetricRate(p.segmentationCorrectRate),
+                      hint: `分割正确 / 全部阶段 · ${p.segmentationCorrect}/${p.phaseTotal}`,
+                    },
+                    {
+                      label: "Content Accuracy",
+                      value: formatMetricRate(p.contentAccuracy),
+                      hint: `内容正确 / 全部阶段 · ${p.contentCorrect}/${p.phaseTotal}`,
+                    },
+                    {
+                      label: "Content Hallucination Rate",
+                      value: formatMetricRate(p.contentHallucinationRate),
+                      hint: `hallucination / 全部阶段 · ${p.contentHallucination}/${p.phaseTotal}`,
+                    },
+                    {
+                      label: "Content Misrecognition Rate",
+                      value: formatMetricRate(p.contentMisrecognitionRate),
+                      hint: `misrecognition / 全部阶段 · ${p.contentMisrecognition}/${p.phaseTotal}`,
+                    },
+                  ];
+                })()
+              : []
+          }
+        />
+
+        <MetricSection
           title="Level 3 全局指标"
-          lead="Exit：AI 与专家对「手术是否已完成」的判定。Global / Nomenclature / Safety 只在「专家认为手术尚未结束、仍有下一步」的评分表上计算。False Exit：AI 说已完成但专家认为未完成。"
+          lead="Exit：AI 与专家对「手术是否已完成」的判定。Global Precision、Nomenclature Accuracy 与 Safety Fail Rate 均在全部「有对应判定」的评分表上计算（含专家认为手术已完成的表单，口径一致）。False Exit：AI 说已完成但专家认为未完成。"
           loading={metricsLoading}
           empty={!globalMetrics || globalMetrics.formCount === 0}
           summary={
@@ -1017,19 +1131,19 @@ export default function AdminPage() {
                   {
                     label: "Global Precision",
                     value: formatMetricRate(globalMetrics.level3.globalPrecision),
-                    hint: "下一步正确数 / 专家认为尚未结束的表数",
+                    hint: `下一步正确数 / 有 Next Action 判定的表数 · ${globalMetrics.level3.nextActionCorrectCount}/${globalMetrics.level3.nextActionLabeledCount}`,
                   },
                   {
                     label: "Nomenclature Accuracy",
                     value: formatMetricRate(
                       globalMetrics.level3.nomenclatureAccuracy,
                     ),
-                    hint: "术语规范数 / 专家认为尚未结束的表数",
+                    hint: `术语规范数 / 有 Nomenclature 判定的表数 · ${globalMetrics.level3.nomenclatureCorrectCount}/${globalMetrics.level3.nomenclatureLabeledCount}`,
                   },
                   {
                     label: "Safety Fail Rate",
                     value: formatMetricRate(globalMetrics.level3.safetyFailRate),
-                    hint: "Safety Fail 数 / 专家认为尚未结束的表数",
+                    hint: `Safety Fail 数 / 有 Safety 判定的表数 · ${globalMetrics.level3.safetyFailCount}/${globalMetrics.level3.safetyLabeledCount}`,
                   },
                   {
                     label: "False Exit Rate",
@@ -1105,7 +1219,7 @@ export default function AdminPage() {
 
         <MetricSection
           title="Level 5 · Operative Report Score"
-          lead="每位专家的报告总分（0–100；auto-fail 记为 0）。总体均值/标准差汇总全部已完整打分的专家表；每个视频再算该视频上各位专家分数的均值与样本标准差。"
+          lead="每位专家的报告总分（0–100；auto-fail 记为 0）。总体均值/标准差汇总全部已完整打分的专家表；每个视频再算该视频上各位专家分数的均值与样本标准差。视频级 auto-fail：任一专家标记即计为该视频 auto-fail。"
           loading={metricsLoading}
           empty={
             !globalMetrics ||
@@ -1114,7 +1228,7 @@ export default function AdminPage() {
           }
           summary={
             globalMetrics?.level5
-              ? `完整 Level 5 评分表 ${globalMetrics.level5.labeledFormCount} · 视频 ${globalMetrics.level5.videoCount}`
+              ? `完整 Level 5 评分表 ${globalMetrics.level5.labeledFormCount} · 视频 ${globalMetrics.level5.videoCount} · auto-fail 视频 ${globalMetrics.level5.autoFailVideoCount}`
               : undefined
           }
           onRefresh={() => void loadGlobalMetrics()}
@@ -1130,6 +1244,16 @@ export default function AdminPage() {
                     label: "Overall SD",
                     value: formatMetricNumber(globalMetrics.level5.overallSd, 2),
                     hint: "样本标准差（n−1）；不足 2 份时为空",
+                  },
+                  {
+                    label: "Auto-fail Videos",
+                    value: String(globalMetrics.level5.autoFailVideoCount),
+                    hint: "任一专家标记 auto-fail 的视频数",
+                  },
+                  {
+                    label: "Auto-fail Rate",
+                    value: formatMetricRate(globalMetrics.level5.autoFailVideoRate),
+                    hint: "auto-fail 视频数 ÷ 有完整 Level 5 的视频数",
                   },
                 ]
               : []

@@ -17,6 +17,10 @@ import {
   computeLevel5GlobalMetrics,
   type Level5GlobalMetrics,
 } from "./level5Dimensions";
+import {
+  computePooledGlobalMetrics,
+  type PooledGlobalMetrics,
+} from "./pooledMetrics";
 
 export type {
   Level3GlobalMetrics,
@@ -66,6 +70,8 @@ export type GlobalGradingMetrics = {
   interExpert: InterExpertIccMetrics;
   /** Level 5 report-score mean/SD overall and per video */
   level5: Level5GlobalMetrics;
+  /** Pooled (Σ/Σ) Level 1 / Level 2 metrics */
+  pooled: PooledGlobalMetrics;
 };
 
 type Level1FormSignals = {
@@ -311,6 +317,7 @@ export function computeGlobalGradingMetrics(
     level4: computeLevel4GlobalMetrics(level4Pairs, rows.length),
     interExpert,
     level5,
+    pooled: computePooledGlobalMetrics(rows.map((r) => r.gradingData)),
   };
 }
 

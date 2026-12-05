@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/adminAuth";
 import { buildGroundTruthCsv } from "@/lib/groundTruthExport";
 
-/** Per-video corrected ground truth (AI kept when correct; else expert correction). */
+/** One row per expert per video (all expert answers kept separately). */
 export async function GET(req: Request) {
   const denied = await requireAdmin(req);
   if (denied) return denied;

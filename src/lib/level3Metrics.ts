@@ -16,8 +16,17 @@ export type Level3GlobalMetrics = {
   formCount: number;
   /** Forms where both AI and expert completion labels are known */
   exitEligibleCount: number;
-  /** Expert=No forms (next-action / nomenclature / safety denominators) */
+  /** Expert=No forms (informational only) */
   incompleteExpertCount: number;
+  /** Forms with a Nomenclature judgement (Nomenclature Accuracy denominator) */
+  nomenclatureLabeledCount: number;
+  nomenclatureCorrectCount: number;
+  /** Forms with a Next Action judgement (Global Precision denominator) */
+  nextActionLabeledCount: number;
+  nextActionCorrectCount: number;
+  /** Forms with a Safety Check judgement (Safety Fail Rate denominator) */
+  safetyLabeledCount: number;
+  safetyFailCount: number;
 
   exitTruePositive: number;
   exitFalsePositive: number;
@@ -28,11 +37,11 @@ export type Level3GlobalMetrics = {
   exitPrecision: number | null;
   /** TP / (TP + FN); null if expert never marked completed */
   exitRecall: number | null;
-  /** Correct next action among Expert=No forms */
+  /** Correct next action among all forms with a Next Action judgement */
   globalPrecision: number | null;
-  /** Standardized nomenclature among Expert=No forms */
+  /** Standardized nomenclature among all forms with a Nomenclature judgement */
   nomenclatureAccuracy: number | null;
-  /** Safety Fail among Expert=No forms */
+  /** Safety Fail among all forms with a Safety Check judgement */
   safetyFailRate: number | null;
   /** (AI=Yes ∧ Expert=No) / all forms */
   falseExitRate: number | null;
@@ -105,9 +114,9 @@ function ratio(num: number, den: number): number | null {
  *
  * Exit Precision = (AI=Yes ∧ Expert=Yes) / (AI=Yes)
  * Exit Recall    = (AI=Yes ∧ Expert=Yes) / (Expert=Yes)
- * Global Precision = (Expert=No ∧ nextAction correct) / (Expert=No)
+ * Global Precision = (nextAction correct) / (forms with a nextAction judgement)
  * Nomenclature Accuracy = (Expert=No ∧ nomenclature correct) / (Expert=No)
- * Safety Fail Rate = (Expert=No ∧ safety fail) / (Expert=No)
+ * Safety Fail Rate = (safety fail) / (forms with a safety judgement)
  * False Exit Rate = (AI=Yes ∧ Expert=No) / (all forms)
  */
 export function computeLevel3GlobalMetrics(
@@ -120,12 +129,28 @@ export function computeLevel3GlobalMetrics(
   let exitEligibleCount = 0;
 
   let incompleteExpertCount = 0;
+  let nextActionLabeledCount = 0;
   let nextActionCorrect = 0;
+  let nomenclatureLabeledCount = 0;
   let nomenclatureCorrect = 0;
+  let safetyLabeledCount = 0;
   let safetyFail = 0;
   let falseExit = 0;
 
   for (const f of forms) {
+    if (f.nextActionAccurate != null) {
+      nextActionLabeledCount += 1;
+      if (f.nextActionAccurate === true) nextActionCorrect += 1;
+    }
+    if (f.nomenclatureStandardized != null) {
+      nomenclatureLabeledCount += 1;
+      if (f.nomenclatureStandardized === true) nomenclatureCorrect += 1;
+    }
+    if (f.safetyCheckPass != null) {
+      safetyLabeledCount += 1;
+      if (f.safetyCheckPass === false) safetyFail += 1;
+    }
+
     if (f.aiCompleted != null && f.expertCompleted != null) {
       exitEligibleCount += 1;
       if (f.aiCompleted === "yes" && f.expertCompleted === "yes") {
@@ -145,9 +170,6 @@ export function computeLevel3GlobalMetrics(
 
     if (f.expertCompleted === "no") {
       incompleteExpertCount += 1;
-      if (f.nextActionAccurate === true) nextActionCorrect += 1;
-      if (f.nomenclatureStandardized === true) nomenclatureCorrect += 1;
-      if (f.safetyCheckPass === false) safetyFail += 1;
     }
   }
 
@@ -158,15 +180,21 @@ export function computeLevel3GlobalMetrics(
     formCount: forms.length,
     exitEligibleCount,
     incompleteExpertCount,
+    nomenclatureLabeledCount,
+    nomenclatureCorrectCount: nomenclatureCorrect,
+    nextActionLabeledCount,
+    nextActionCorrectCount: nextActionCorrect,
+    safetyLabeledCount,
+    safetyFailCount: safetyFail,
     exitTruePositive,
     exitFalsePositive,
     exitFalseNegative,
     exitTrueNegative,
     exitPrecision: ratio(exitTruePositive, aiYes),
     exitRecall: ratio(exitTruePositive, expertYes),
-    globalPrecision: ratio(nextActionCorrect, incompleteExpertCount),
-    nomenclatureAccuracy: ratio(nomenclatureCorrect, incompleteExpertCount),
-    safetyFailRate: ratio(safetyFail, incompleteExpertCount),
+    globalPrecision: ratio(nextActionCorrect, nextActionLabeledCount),
+    nomenclatureAccuracy: ratio(nomenclatureCorrect, nomenclatureLabeledCount),
+    safetyFailRate: ratio(safetyFail, safetyLabeledCount),
     falseExitRate: ratio(falseExit, forms.length),
   };
 }

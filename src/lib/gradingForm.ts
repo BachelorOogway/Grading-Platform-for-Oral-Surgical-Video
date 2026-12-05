@@ -13,8 +13,13 @@ import {
 } from "./level5Dimensions";
 import {
   computeLevel2ContentMetrics,
+  computeLevel2SegmentationMetrics,
   computeLevel2TemporalMetrics,
+  effectivePhaseTrueTimes,
+  normalizeTimeInput,
+  TIME_RE,
   temporalIoU,
+  timeToSeconds,
 } from "./temporalMetrics";
 
 export type Correctness = "correct" | "incorrect";
@@ -391,6 +396,8 @@ export function buildGradingPayload(values: GradingForm, parsed: AiParsedData) {
         const phase = values.level2.phases[i];
         const needsError = phase?.contentCorrect === "incorrect";
         const expertDesc = String(phase?.expertCorrectDescription ?? "").trim();
+        // Segmentation correct ⇒ the expert's true interval IS the AI interval.
+        const eff = effectivePhaseTrueTimes(phase, p);
         return {
           description: p.description,
           aiStartTime: p.aiStartTime,
@@ -405,13 +412,13 @@ export function buildGradingPayload(values: GradingForm, parsed: AiParsedData) {
               : phase?.phaseErrorType === "hallucination_absent"
                 ? null
                 : expertDesc || null,
-          trueStartTime: phase?.trueStartTime ?? "",
-          trueEndTime: phase?.trueEndTime ?? "",
+          trueStartTime: eff.start,
+          trueEndTime: eff.end,
           temporalIoU: temporalIoU(
             p.aiStartTime,
             p.aiEndTime,
-            phase?.trueStartTime ?? "",
-            phase?.trueEndTime ?? "",
+            eff.start,
+            eff.end,
           ),
         };
       }),
@@ -430,17 +437,25 @@ export function buildGradingPayload(values: GradingForm, parsed: AiParsedData) {
           : String(values.level2.missedStepsCorrection ?? "").trim(),
       metrics: (() => {
         const m = computeLevel2TemporalMetrics(
-          parsed.level2.phases.map((p, i) => ({
-            aiStartTime: p.aiStartTime,
-            aiEndTime: p.aiEndTime,
-            trueStartTime: values.level2.phases[i]?.trueStartTime ?? "",
-            trueEndTime: values.level2.phases[i]?.trueEndTime ?? "",
-          })),
+          parsed.level2.phases.map((p, i) => {
+            const eff = effectivePhaseTrueTimes(values.level2.phases[i], p);
+            return {
+              aiStartTime: p.aiStartTime,
+              aiEndTime: p.aiEndTime,
+              trueStartTime: eff.start,
+              trueEndTime: eff.end,
+            };
+          }),
         );
         const c = computeLevel2ContentMetrics(
           values.level2.phases.map((phase) => ({
             contentCorrect: phase?.contentCorrect,
             phaseErrorType: phase?.phaseErrorType,
+          })),
+        );
+        const seg = computeLevel2SegmentationMetrics(
+          values.level2.phases.map((phase) => ({
+            segmentationCorrect: phase?.segmentationCorrect,
           })),
         );
         return {
@@ -453,6 +468,9 @@ export function buildGradingPayload(values: GradingForm, parsed: AiParsedData) {
           contentHallucinationCount: c.contentHallucinationCount,
           contentMisrecognitionCount: c.contentMisrecognitionCount,
           contentTotalCount: c.total,
+          segmentationCorrectCount: seg.segmentationCorrectCount,
+          segmentationCorrectRate: seg.segmentationCorrectRate,
+          segmentationTotalCount: seg.total,
         };
       })(),
     },
@@ -650,14 +668,19 @@ export function hydrateGradingForm(
           expertCorrectDescription: needsError
             ? String(p?.expertCorrectDescription ?? "")
             : "",
-          trueStartTime: String(
-            p?.trueStartTime ||
-              parsed.level2.phases[i]?.aiStartTime ||
-              "",
-          ),
-          trueEndTime: String(
-            p?.trueEndTime || parsed.level2.phases[i]?.aiEndTime || "",
-          ),
+          // Segmentation correct ⇒ true interval is the AI interval.
+          trueStartTime:
+            segmentationCorrect === "correct"
+              ? String(parsed.level2.phases[i]?.aiStartTime || "")
+              : normalizeTimeInput(
+                  p?.trueStartTime || parsed.level2.phases[i]?.aiStartTime || "",
+                ),
+          trueEndTime:
+            segmentationCorrect === "correct"
+              ? String(parsed.level2.phases[i]?.aiEndTime || "")
+              : normalizeTimeInput(
+                  p?.trueEndTime || parsed.level2.phases[i]?.aiEndTime || "",
+                ),
         };
       }),
       missedPhases:
@@ -815,8 +838,6 @@ export function clearGradingDraft(expertId: string, taskId: string) {
   }
 }
 
-const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/;
-
 function hasChoice(v: unknown) {
   return v !== undefined && v !== null && String(v).trim() !== "";
 }
@@ -936,11 +957,26 @@ export function getGradingIncompleteFields(
     if (!hasChoice(phase?.contentCorrect)) {
       missing.push({ id: `l2-phase-${i}-content`, message: `${label}: segmentation content` });
     }
-    if (!TIME_RE.test(phase?.trueStartTime ?? "")) {
-      missing.push({ id: `l2-phase-${i}-trueStart`, message: `${label}: True Start (HH:MM:SS)` });
-    }
-    if (!TIME_RE.test(phase?.trueEndTime ?? "")) {
-      missing.push({ id: `l2-phase-${i}-trueEnd`, message: `${label}: True End (HH:MM:SS)` });
+    // Segmentation correct ⇒ true times are the AI times, nothing to validate.
+    if (phase?.segmentationCorrect === "incorrect") {
+      const startOk = TIME_RE.test(phase?.trueStartTime ?? "");
+      const endOk = TIME_RE.test(phase?.trueEndTime ?? "");
+      if (!startOk) {
+        missing.push({ id: `l2-phase-${i}-trueStart`, message: `${label}: True Start (HH:MM:SS)` });
+      }
+      if (!endOk) {
+        missing.push({ id: `l2-phase-${i}-trueEnd`, message: `${label}: True End (HH:MM:SS)` });
+      }
+      if (startOk && endOk) {
+        const s = timeToSeconds(phase?.trueStartTime ?? "");
+        const e = timeToSeconds(phase?.trueEndTime ?? "");
+        if (s != null && e != null && e <= s) {
+          missing.push({
+            id: `l2-phase-${i}-trueEnd`,
+            message: `${label}: True End must be later than True Start`,
+          });
+        }
+      }
     }
     if (
       phase?.contentCorrect === "incorrect" &&

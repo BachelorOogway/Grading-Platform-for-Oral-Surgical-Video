@@ -19,6 +19,7 @@ import {
   openDiscrepancyItems,
   syncTimingDiscrepancies,
 } from "@/lib/discrepancyOpen";
+import { validateLevel2PhaseTimes } from "@/lib/temporalMetrics";
 
 export async function POST(
   req: Request,
@@ -45,6 +46,14 @@ export async function POST(
     }
     if (!gradingData) {
       return NextResponse.json({ error: "gradingData required" }, { status: 400 });
+    }
+
+    const timeErrors = validateLevel2PhaseTimes(gradingData?.level2);
+    if (timeErrors.length > 0) {
+      return NextResponse.json(
+        { error: `Invalid Level 2 phase times: ${timeErrors.join("; ")}` },
+        { status: 400 },
+      );
     }
 
     const assignment = await prisma.taskAssignment.findUnique({
