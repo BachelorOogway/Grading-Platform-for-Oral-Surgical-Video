@@ -258,12 +258,24 @@ export async function POST(
   const existing = assignment.gradingResult
     ? parseJsonSafe(assignment.gradingResult.gradingData, {})
     : {};
-  // Always patch onto the saved grading. Never replace the whole document with
-  // a client snapshot — side-by-side forms can send stale full payloads.
-  const merged =
-    existing && typeof existing === "object"
-      ? structuredClone(existing)
-      : structuredClone(incoming);
+  const incomingObj =
+    incoming && typeof incoming === "object"
+      ? (incoming as Record<string, any>)
+      : {};
+  // Save the expert's FULL current form when the client sent a complete
+  // payload. Patch-only onto existing was dropping edits on fields that are
+  // visible in a pink phase block but not themselves an OPEN path (e.g. Seg
+  // changed while only contentCorrect was disputed).
+  const looksComplete = Boolean(
+    incomingObj.level1 && incomingObj.level2 && incomingObj.level3,
+  );
+  const merged: any = structuredClone(
+    looksComplete
+      ? incoming
+      : existing && typeof existing === "object"
+        ? existing
+        : incoming,
+  );
 
   // Unchanged pink fields keep the expert's original answer — never block submit.
   const resolvedByPath = new Map<
@@ -307,6 +319,22 @@ export async function POST(
   const contestedFields: Array<{ fieldPath: string; fieldLabel: string }> = [];
   const roundResetFields: Array<{ fieldPath: string; fieldLabel: string }> = [];
 
+  // Apply every client fieldValue (OPEN paths + sibling Seg/times/content on
+  // the same phase). This is what makes "marked Incorrect" stick in admin.
+  for (const [path, value] of Object.entries(fieldValues)) {
+    if (value !== undefined) {
+      setCategoricalRaw(merged, path, value);
+    }
+  }
+
+  // When falling back to existing, still overlay whole list items / phases
+  // touched by any open path so Seg+times+content travel together.
+  if (!looksComplete) {
+    for (const disc of openItems) {
+      syncDiscrepancyGroup(merged, incoming, disc.fieldPath);
+    }
+  }
+
   for (const disc of openItems) {
     const resolved = resolvedByPath.get(disc.fieldPath)!;
     syncDiscrepancyGroup(merged, incoming, disc.fieldPath);
@@ -343,6 +371,10 @@ export async function POST(
     }
   }
   refreshLevel1ItemAggregates(merged);
+
+  // Keep an in-memory snapshot so consensus broadcasts cannot wipe this
+  // expert's non-open edits (other phases, times, etc.).
+  const submitterSnapshot = structuredClone(merged);
 
   const gradingDataStr = stringifyJson(merged);
   if (assignment.gradingResult) {
@@ -470,29 +502,26 @@ export async function POST(
   // A revised time can push another phase past the tolerance.
   await syncTimingDiscrepancies(seed.aiOutputId, expert.expertId);
 
-  // Consensus broadcasts can rewrite every grader's row; re-assert this
-  // submitter's open-field answers so a stale slot-1 value cannot wipe them.
+  // Consensus may have rewritten this expert's row; restore the snapshot of
+  // their full form (all phases / items they edited), then layer any fields
+  // that just resolved to the consensus token.
   if (assignment.gradingResult) {
-    const row = await prisma.gradingResult.findUnique({
-      where: { id: assignment.gradingResult.id },
-      select: { gradingData: true },
-    });
-    const current = row ? parseJsonSafe(row.gradingData, {}) : null;
-    const patched =
-      current && typeof current === "object"
-        ? structuredClone(current)
-        : structuredClone(merged);
-    for (const disc of openItems) {
-      const resolved = resolvedByPath.get(disc.fieldPath);
-      if (!resolved || resolved.value === undefined) continue;
-      setCategoricalRaw(patched, disc.fieldPath, resolved.value);
-      syncDiscrepancyGroup(patched, incoming, disc.fieldPath);
+    const finalDoc = structuredClone(submitterSnapshot);
+    for (const f of resolvedFields) {
+      const raw = resolvedByPath.get(f.fieldPath)?.value;
+      if (raw !== undefined) setCategoricalRaw(finalDoc, f.fieldPath, raw);
     }
-    refreshLevel1ItemAggregates(patched);
+    // For resolved paths, prefer the consensus token's stored value when present.
+    for (const f of resolvedFields) {
+      // resolvedValue on the item is the compare token; raw value already applied
+      // from resolvedByPath above. Keep aggregates fresh.
+      void f;
+    }
+    refreshLevel1ItemAggregates(finalDoc);
     await prisma.gradingResult.update({
       where: { id: assignment.gradingResult.id },
       data: {
-        gradingData: stringifyJson(patched),
+        gradingData: stringifyJson(finalDoc),
         submittedAt: new Date(),
       },
     });
@@ -508,5 +537,6 @@ export async function POST(
     contestedFields,
     roundResetFields,
     savedFieldSamples: submittedFields.slice(0, 8),
+    savedLooksComplete: looksComplete,
   });
 }

@@ -152,6 +152,9 @@ function OwnDiscrepancyColumn({
     const values = getValues();
     let gradingData: any;
     try {
+      // Full form snapshot — server persists this for the submitter so edits on
+      // Seg/times/content inside a pink phase block are not dropped when only
+      // one of those leaves is an OPEN discrepancy path.
       gradingData = buildGradingPayload(values, parsed);
     } catch (err) {
       console.warn("[discrepancy submit] buildGradingPayload failed", err);
@@ -159,7 +162,6 @@ function OwnDiscrepancyColumn({
         saved && typeof saved === "object" ? structuredClone(saved) : {};
     }
 
-    // Form values are the source of truth for this click (prefer over payload).
     const pickValue = (...cands: unknown[]) => {
       for (const v of cands) {
         if (v === false || v === 0) return v;
@@ -167,8 +169,36 @@ function OwnDiscrepancyColumn({
       }
       return null;
     };
+
+    // Expand OPEN paths to the whole phase / list item the expert can edit.
+    const expanded = new Set<string>(fieldPaths);
+    for (const p of fieldPaths) {
+      for (const r of relatedDiscrepancyPaths(p)) expanded.add(r);
+      const phase = /^level2\.phases\.(\d+)\./.exec(p);
+      if (phase) {
+        const i = phase[1];
+        for (const leaf of [
+          "segmentationCorrect",
+          "contentCorrect",
+          "phaseErrorType",
+          "trueStartTime",
+          "trueEndTime",
+          "expertCorrectDescription",
+        ]) {
+          expanded.add(`level2.phases.${i}.${leaf}`);
+        }
+      }
+      const item = /^level1\.(structures|instruments)\.(\d+)\./.exec(p);
+      if (item) {
+        const base = `level1.${item[1]}.${item[2]}`;
+        for (const leaf of ["correct", "incorrectReason", "expertCorrection"]) {
+          expanded.add(`${base}.${leaf}`);
+        }
+      }
+    }
+
     const fieldValues: Record<string, unknown> = {};
-    for (const fieldPath of fieldPaths) {
+    for (const fieldPath of expanded) {
       const fieldValue = pickValue(
         readFormPath(values, fieldPath),
         getCategoricalRaw(gradingData, fieldPath),
@@ -177,24 +207,14 @@ function OwnDiscrepancyColumn({
       if (fieldValue !== null) {
         setCategoricalRaw(gradingData, fieldPath, fieldValue);
         fieldValues[fieldPath] = fieldValue;
-      }
-      for (const path of relatedDiscrepancyPaths(fieldPath)) {
-        if (path === fieldPath) continue;
-        const v = pickValue(
-          readFormPath(values, path),
-          getCategoricalRaw(gradingData, path),
-        );
-        if (v !== null) {
-          setCategoricalRaw(gradingData, path, v);
-        } else if (
-          path.endsWith(".incorrectReason") ||
-          path.endsWith(".phaseErrorType") ||
-          path.endsWith(".expertCorrection") ||
-          path.endsWith(".expertCorrectDescription")
-        ) {
-          // Cleared follow-ups when switching back to Correct.
-          setCategoricalRaw(gradingData, path, null);
-        }
+      } else if (
+        fieldPath.endsWith(".incorrectReason") ||
+        fieldPath.endsWith(".phaseErrorType") ||
+        fieldPath.endsWith(".expertCorrection") ||
+        fieldPath.endsWith(".expertCorrectDescription")
+      ) {
+        setCategoricalRaw(gradingData, fieldPath, null);
+        fieldValues[fieldPath] = null;
       }
     }
 
