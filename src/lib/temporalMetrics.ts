@@ -123,6 +123,12 @@ export function temporalIoU(
 
 export type Level2TemporalMetrics = {
   perPhaseIoU: (number | null)[];
+  /**
+   * Per-phase AP: fraction of the IoU thresholds 0.50:0.05:0.95 the phase
+   * reaches (IoU ≥ thr). A phase with no computable IoU scores 0.
+   * mean(perPhaseAP) === mapAtIoU.
+   */
+  perPhaseAP: number[];
   meanTemporalIoU: number | null;
   /** mAP averaged over IoU thresholds 0.50:0.05:0.95 */
   mapAtIoU: number | null;
@@ -170,8 +176,14 @@ export function computeLevel2TemporalMetrics(
       ? null
       : precValid.reduce((a, b) => a + b, 0) / precValid.length;
 
+  const perPhaseAP = perPhaseIoU.map(
+    (iou) =>
+      iou == null ? 0 : thresholds.filter((thr) => iou >= thr).length / thresholds.length,
+  );
+
   return {
     perPhaseIoU,
+    perPhaseAP,
     meanTemporalIoU,
     mapAtIoU,
     thresholds,

@@ -122,7 +122,8 @@ export async function openDiscrepancyItems(
   opts: { resetVotes?: boolean } = {},
 ): Promise<string[]> {
   const opened: string[] = [];
-  for (const it of items) {
+  // Never open timing-bound paths (trueStart/trueEnd).
+  for (const it of items.filter((x) => !isTimingPath(x.path))) {
     const existing = await prisma.discrepancyItem.findUnique({
       where: { aiOutputId_fieldPath: { aiOutputId, fieldPath: it.path } },
       select: { id: true, status: true },
@@ -153,14 +154,29 @@ export async function openDiscrepancyItems(
   return opened;
 }
 
-/** Level 2 windows more than 3s apart between any two graders. */
+/**
+ * Timing bounds (trueStart/trueEnd) are no longer disputed via DiscSolve —
+ * each expert's phase times are kept in parallel in the ground truth.
+ * Close any leftover OPEN timing items for this video.
+ */
 export async function syncTimingDiscrepancies(
   aiOutputId: string,
-  createdByExpert: string,
+  _createdByExpert: string,
 ): Promise<string[]> {
-  const gradings = await loadCompletedGradings(aiOutputId);
-  const items = findTimingBoundDiscrepancies(gradings);
-  return openDiscrepancyItems(aiOutputId, items, createdByExpert);
+  const open = await prisma.discrepancyItem.findMany({
+    where: { aiOutputId, status: "OPEN" },
+    select: { id: true, fieldPath: true },
+  });
+  const timing = open.filter((d) => isTimingPath(d.fieldPath));
+  if (timing.length === 0) return [];
+  await prisma.discrepancyItem.updateMany({
+    where: { id: { in: timing.map((d) => d.id) } },
+    data: {
+      status: "RESOLVED",
+      resolvedValue: "timing_discrepancy_disabled",
+    },
+  });
+  return timing.map((d) => d.fieldPath);
 }
 
 /**

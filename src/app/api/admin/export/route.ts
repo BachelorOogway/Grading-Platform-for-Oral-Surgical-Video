@@ -152,6 +152,7 @@ function globalSummaryLines(m: GlobalGradingMetrics): string[] {
   const l4 = m.level4;
   const p1 = m.pooled.level1;
   const p2 = m.pooled.level2;
+  const h2 = m.temporalHierarchy;
   const rows: Array<[string, string, unknown, unknown, unknown]> = [
     ["global", "form_count", m.formCount, "", ""],
     [
@@ -233,16 +234,31 @@ function globalSummaryLines(m: GlobalGradingMetrics): string[] {
       p1.instrumentMisrecognition,
       p1.instrumentTotal,
     ],
-    // ---- Pooled (Σ/Σ) Level 2 ----
-    ["level2_pooled", "phase_total", p2.phaseTotal, "", ""],
+    // ---- Hierarchical Level 2 tIoU / mAP (phase → expert → video → global) ----
+    ["level2_hierarchy", "video_count", h2.videoCount, "", ""],
     [
-      "level2_pooled",
-      "mean_temporal_iou",
-      p2.meanTemporalIoU,
+      "level2_hierarchy",
+      "video_with_value_count",
+      h2.videoWithValueCount,
       "",
-      p2.iouPhaseCount,
+      "",
     ],
-    ["level2_pooled", "map_at_iou", p2.mapAtIoU, "", p2.phaseTotal],
+    [
+      "level2_hierarchy",
+      "mean_temporal_iou",
+      h2.meanTemporalIoU,
+      "",
+      h2.videoWithValueCount,
+    ],
+    [
+      "level2_hierarchy",
+      "map_at_iou",
+      h2.mapAtIoU,
+      "",
+      h2.videoWithValueCount,
+    ],
+    // ---- Pooled (Σ/Σ) Level 2 content / segmentation ----
+    ["level2_pooled", "phase_total", p2.phaseTotal, "", ""],
     [
       "level2_pooled",
       "content_accuracy",
@@ -420,6 +436,24 @@ function globalSummaryLines(m: GlobalGradingMetrics): string[] {
           "level5_per_video",
           `${v.videoOutputId}_sd`,
           v.sd,
+          "",
+          v.expertCount,
+        ],
+      ],
+    ),
+    ...h2.videos.flatMap(
+      (v): Array<[string, string, unknown, unknown, unknown]> => [
+        [
+          "level2_hierarchy_per_video",
+          `${v.videoOutputId}_mean_temporal_iou`,
+          v.meanTemporalIoU,
+          "",
+          v.expertCount,
+        ],
+        [
+          "level2_hierarchy_per_video",
+          `${v.videoOutputId}_map_at_iou`,
+          v.mapAtIoU,
           "",
           v.expertCount,
         ],

@@ -13,10 +13,14 @@ import {
 import {
   computeLevel2ContentMetrics,
   computeLevel2SegmentationMetrics,
-  computeLevel2TemporalMetrics,
+  effectivePhaseTrueTimes,
   temporalIoU,
   timeToSeconds,
 } from "@/lib/temporalMetrics";
+import {
+  formTemporalFromGrading,
+  computeLevel2TemporalHierarchy,
+} from "@/lib/hierarchicalTemporal";
 import {
   TIMING_DISCREPANCY_THRESHOLD_SEC,
   timesWithinThreshold,
@@ -258,39 +262,10 @@ export function buildConsensusGrading(
 
   const structuresMerged = mergeStructureNamesWhenSameCount(gradings);
 
-  const stitched = averageAndStitchPhaseTimes(gradings);
+  // Phase true times stay per-expert; do not average/stitch across graders.
   if (!base.level2 || typeof base.level2 !== "object") base.level2 = {};
-  if (!Array.isArray(base.level2.phases)) base.level2.phases = [];
-  for (let i = 0; i < stitched.length; i++) {
-    const t = stitched[i];
-    if (!t) continue;
-    if (!base.level2.phases[i] || typeof base.level2.phases[i] !== "object") {
-      base.level2.phases[i] = {};
-    }
-    base.level2.phases[i].trueStartTime = t.trueStartTime;
-    base.level2.phases[i].trueEndTime = t.trueEndTime;
-    const aiStart = String(base.level2.phases[i].aiStartTime ?? "");
-    const aiEnd = String(base.level2.phases[i].aiEndTime ?? "");
-    if (aiStart && aiEnd) {
-      base.level2.phases[i].temporalIoU = temporalIoU(
-        aiStart,
-        aiEnd,
-        t.trueStartTime,
-        t.trueEndTime,
-      );
-    }
-  }
-
   {
     const phases = Array.isArray(base.level2.phases) ? base.level2.phases : [];
-    const temporal = computeLevel2TemporalMetrics(
-      phases.map((p: any) => ({
-        aiStartTime: String(p?.aiStartTime ?? ""),
-        aiEndTime: String(p?.aiEndTime ?? ""),
-        trueStartTime: String(p?.trueStartTime ?? ""),
-        trueEndTime: String(p?.trueEndTime ?? ""),
-      })),
-    );
     const content = computeLevel2ContentMetrics(
       phases.map((p: any) => ({
         contentCorrect: p?.contentCorrect,
@@ -302,9 +277,12 @@ export function buildConsensusGrading(
         segmentationCorrect: p?.segmentationCorrect,
       })),
     );
+    // Keep content/seg metrics on the consensus shell; tIoU/mAP are
+    // hierarchical and exported per expert / per video separately.
     base.level2.metrics = {
-      meanTemporalIoU: temporal.meanTemporalIoU,
-      mapAtIoU: temporal.mapAtIoU,
+      ...(base.level2.metrics && typeof base.level2.metrics === "object"
+        ? base.level2.metrics
+        : {}),
       contentAccuracy: content.contentAccuracy,
       contentHallucinationRate: content.contentHallucinationRate,
       contentMisrecognitionRate: content.contentMisrecognitionRate,
@@ -315,7 +293,6 @@ export function buildConsensusGrading(
       segmentationCorrectCount: seg.segmentationCorrectCount,
       segmentationCorrectRate: seg.segmentationCorrectRate,
       segmentationTotalCount: seg.total,
-      perPhaseIoU: temporal.perPhaseIoU,
     };
   }
 
@@ -392,12 +369,9 @@ function rowFromExpertGrading(
     safetyNotesMerged: string;
     videoAutoFail: boolean;
     structuresMerged: string[] | null;
-    phasesTimingConsensus: Array<{
-      index: number;
-      trueStart: string;
-      trueEnd: string;
-      temporalIoU: number | null;
-    }>;
+    /** Video-level mean of the experts' mean tIoU / mAP */
+    videoMeanTemporalIoU: number | null;
+    videoMapAtIoU: number | null;
   },
 ): unknown[] {
   const l1 = gd.level1 ?? {};
@@ -465,29 +439,45 @@ function rowFromExpertGrading(
       : "";
 
   const phases: any[] = Array.isArray(l2.phases) ? l2.phases : [];
-  const phasesFinal = phases.map((p, i) => ({
-    index: i + 1,
-    aiDescription: p.description,
-    finalDescription: p.finalDescription ?? p.description,
-    aiStart: p.aiStartTime ?? "",
-    aiEnd: p.aiEndTime ?? "",
-    trueStart: p.trueStartTime || p.aiStartTime || "",
-    trueEnd: p.trueEndTime || p.aiEndTime || "",
-    temporalIoU: p.temporalIoU ?? null,
-    segmentationCorrect: p.segmentationCorrect === true,
-    contentCorrect: p.contentCorrect === true,
-    contentSource: p.contentCorrect ? "ai" : "expert",
-    phaseErrorType: p.phaseErrorType ?? null,
-    timingAdjusted:
-      Boolean(p.trueStartTime || p.trueEndTime) &&
-      (p.trueStartTime !== p.aiStartTime || p.trueEndTime !== p.aiEndTime),
-  }));
+  const formTemporal = formTemporalFromGrading(gd);
+  const phasesFinal = phases.map((p, i) => {
+    const ai = {
+      aiStartTime: String(p.aiStartTime ?? ""),
+      aiEndTime: String(p.aiEndTime ?? ""),
+    };
+    const eff = effectivePhaseTrueTimes(p, ai);
+    const iou =
+      formTemporal.perPhaseIoU[i] ??
+      temporalIoU(ai.aiStartTime, ai.aiEndTime, eff.start, eff.end);
+    return {
+      index: i + 1,
+      aiDescription: p.description,
+      finalDescription: p.finalDescription ?? p.description,
+      aiStart: ai.aiStartTime,
+      aiEnd: ai.aiEndTime,
+      trueStart: eff.start,
+      trueEnd: eff.end,
+      temporalIoU: iou,
+      phaseAP: formTemporal.perPhaseAP[i] ?? null,
+      segmentationCorrect: p.segmentationCorrect === true || p.segmentationCorrect === "correct",
+      contentCorrect: p.contentCorrect === true || p.contentCorrect === "correct",
+      contentSource:
+        p.contentCorrect === true || p.contentCorrect === "correct"
+          ? "ai"
+          : "expert",
+      phaseErrorType: p.phaseErrorType ?? null,
+      timingAdjusted:
+        Boolean(eff.start || eff.end) &&
+        (eff.start !== ai.aiStartTime || eff.end !== ai.aiEndTime),
+    };
+  });
 
-  const phasesTiming = phases.map((p, i) => ({
-    index: i + 1,
-    trueStart: p.trueStartTime || p.aiStartTime || "",
-    trueEnd: p.trueEndTime || p.aiEndTime || "",
-    temporalIoU: p.temporalIoU ?? null,
+  const phasesTiming = phasesFinal.map((p) => ({
+    index: p.index,
+    trueStart: p.trueStart,
+    trueEnd: p.trueEnd,
+    temporalIoU: p.temporalIoU,
+    phaseAP: p.phaseAP,
   }));
 
   const missedPhases: string[] = Array.isArray(l2.missedPhases)
@@ -557,12 +547,13 @@ function rowFromExpertGrading(
     spatialSource,
     JSON.stringify(phasesFinal),
     JSON.stringify(phasesTiming),
-    JSON.stringify(videoMeta.phasesTimingConsensus),
     JSON.stringify(missedPhases),
     missedPhases.length,
     l2.missedStepsFinal ?? l2.missedStepsCorrection ?? "",
-    l2m.meanTemporalIoU ?? "",
-    l2m.mapAtIoU ?? "",
+    formTemporal.meanTemporalIoU ?? l2m.meanTemporalIoU ?? "",
+    formTemporal.mapAtIoU ?? l2m.mapAtIoU ?? "",
+    videoMeta.videoMeanTemporalIoU ?? "",
+    videoMeta.videoMapAtIoU ?? "",
     l2m.contentAccuracy ?? "",
     l2m.contentHallucinationRate ?? "",
     l2m.contentMisrecognitionRate ?? "",
@@ -651,12 +642,13 @@ export function buildGroundTruthCsv(rows: GroundTruthRowInput[]): string {
     "spatial_positioning_source",
     "phases_final_json",
     "phases_timing_json",
-    "phases_timing_consensus_json",
     "missed_phases_json",
     "missed_phases_count",
     "missed_steps_final",
     "l2_mean_temporal_iou",
     "l2_map_at_iou",
+    "l2_video_mean_temporal_iou",
+    "l2_video_map_at_iou",
     "l2_content_accuracy",
     "l2_content_hallucination_rate",
     "l2_content_misrecognition_rate",
@@ -690,15 +682,14 @@ export function buildGroundTruthCsv(rows: GroundTruthRowInput[]): string {
   for (const videoOutputId of videos) {
     const group = byVideo.get(videoOutputId)!;
     const consensus = buildConsensusGrading(group);
-    const consensusPhases = Array.isArray(consensus?.grading?.level2?.phases)
-      ? consensus!.grading.level2.phases
-      : [];
-    const phasesTimingConsensus = consensusPhases.map((p: any, i: number) => ({
-      index: i + 1,
-      trueStart: p.trueStartTime || p.aiStartTime || "",
-      trueEnd: p.trueEndTime || p.aiEndTime || "",
-      temporalIoU: p.temporalIoU ?? null,
-    }));
+    const videoHierarchy = computeLevel2TemporalHierarchy(
+      group.map((r) => ({
+        videoOutputId,
+        expertId: r.expertId,
+        gradingData: r.gradingData,
+      })),
+    );
+    const videoTemporal = videoHierarchy.videos[0];
 
     const safetyNotesMerged = mergeExpertNotes(
       group.map((r) => ({
@@ -735,7 +726,8 @@ export function buildGroundTruthCsv(rows: GroundTruthRowInput[]): string {
             safetyNotesMerged,
             videoAutoFail,
             structuresMerged: consensus?.structuresMerged ?? null,
-            phasesTimingConsensus,
+            videoMeanTemporalIoU: videoTemporal?.meanTemporalIoU ?? null,
+            videoMapAtIoU: videoTemporal?.mapAtIoU ?? null,
           },
         )
           .map(csvEscape)

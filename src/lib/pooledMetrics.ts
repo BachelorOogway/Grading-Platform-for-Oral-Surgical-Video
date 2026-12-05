@@ -1,5 +1,4 @@
 import { parseJsonSafe } from "./json";
-import { computeLevel2TemporalMetrics } from "./temporalMetrics";
 
 /**
  * Pooled (micro-averaged) global metrics for Level 1 and Level 2.
@@ -38,12 +37,8 @@ export type Level2PooledMetrics = {
   formCount: number;
   /** Σ phases over all forms */
   phaseTotal: number;
-  /** Phases with a computable IoU */
-  iouPhaseCount: number;
-  /** Mean IoU over all pooled phases with a valid IoU */
-  meanTemporalIoU: number | null;
-  /** mAP over IoU thresholds 0.50:0.05:0.95, denominator = all pooled phases */
-  mapAtIoU: number | null;
+  // tIoU / mAP are NOT pooled: see hierarchicalTemporal.ts
+  // (phase → expert → video → global, each level a plain mean).
 
   contentCorrect: number;
   contentHallucination: number;
@@ -225,7 +220,6 @@ export function computeLevel1PooledMetrics(
 export function computeLevel2PooledMetrics(
   gradingRows: unknown[],
 ): Level2PooledMetrics {
-  const ious: Array<number | null> = [];
   let phaseTotal = 0;
   let contentCorrect = 0;
   let contentHall = 0;
@@ -236,16 +230,6 @@ export function computeLevel2PooledMetrics(
     const l2 = asObject(raw).level2 ?? {};
     const phases: any[] = Array.isArray(l2.phases) ? l2.phases : [];
     phaseTotal += phases.length;
-
-    const temporal = computeLevel2TemporalMetrics(
-      phases.map((p) => ({
-        aiStartTime: String(p?.aiStartTime ?? ""),
-        aiEndTime: String(p?.aiEndTime ?? ""),
-        trueStartTime: String(p?.trueStartTime ?? ""),
-        trueEndTime: String(p?.trueEndTime ?? ""),
-      })),
-    );
-    ious.push(...temporal.perPhaseIoU);
 
     for (const p of phases) {
       if (isCorrect(p?.segmentationCorrect)) segCorrect += 1;
@@ -259,27 +243,9 @@ export function computeLevel2PooledMetrics(
     }
   }
 
-  const valid = ious.filter((x): x is number => x != null);
-  const meanTemporalIoU =
-    valid.length > 0 ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
-
-  let mapAtIoU: number | null = null;
-  if (ious.length > 0) {
-    const precisions: number[] = [];
-    for (let t = 50; t <= 95; t += 5) {
-      const thr = t / 100;
-      const tp = ious.filter((v) => v != null && v >= thr).length;
-      precisions.push(tp / ious.length);
-    }
-    mapAtIoU = precisions.reduce((a, b) => a + b, 0) / precisions.length;
-  }
-
   return {
     formCount: gradingRows.length,
     phaseTotal,
-    iouPhaseCount: valid.length,
-    meanTemporalIoU,
-    mapAtIoU,
     contentCorrect,
     contentHallucination: contentHall,
     contentMisrecognition: contentMis,

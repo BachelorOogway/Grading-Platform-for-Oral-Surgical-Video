@@ -1053,13 +1053,45 @@ export default function AdminPage() {
         />
 
         <MetricSection
-          title="Level 2 池化指标（Σ/Σ）"
-          lead="把全部评分表的阶段合并后统一计算。mean tIoU 为所有时间有效阶段的平均 IoU；mAP@IoU 对阈值 0.50–0.95（步长 0.05）逐个计算「IoU ≥ 阈值的阶段占比」再取平均，分母为全部阶段（时间无效的阶段计为未命中）；Content / Segmentation 为全部阶段上的占比。"
+          title="Level 2 tIoU / mAP（分层平均）"
+          lead="阶段 → 专家×视频 → 视频 → 全局，每一层都是算术平均。专家×视频 = 该表单各阶段 mean；视频 = 已提交专家的 mean；全局 = 各视频等权 mean（不是阶段池化 Σ/Σ）。"
           loading={metricsLoading}
           empty={!globalMetrics || globalMetrics.formCount === 0}
           summary={
             globalMetrics
-              ? `评分表 ${globalMetrics.pooled.level2.formCount} · 阶段总数 ${globalMetrics.pooled.level2.phaseTotal} · 时间有效 ${globalMetrics.pooled.level2.iouPhaseCount}`
+              ? `评分表 ${globalMetrics.temporalHierarchy.formCount} · 视频 ${globalMetrics.temporalHierarchy.videoCount} · 有值视频 ${globalMetrics.temporalHierarchy.videoWithValueCount}`
+              : undefined
+          }
+          onRefresh={() => void loadGlobalMetrics()}
+          cards={
+            globalMetrics
+              ? (() => {
+                  const h = globalMetrics.temporalHierarchy;
+                  return [
+                    {
+                      label: "Mean tIoU",
+                      value: formatMetricNumber(h.meanTemporalIoU, 3),
+                      hint: `视频等权平均 · n=${h.videoWithValueCount}`,
+                    },
+                    {
+                      label: "mAP@IoU",
+                      value: formatMetricNumber(h.mapAtIoU, 3),
+                      hint: `视频等权平均 · n=${h.videoWithValueCount}`,
+                    },
+                  ];
+                })()
+              : []
+          }
+        />
+
+        <MetricSection
+          title="Level 2 池化指标（Σ/Σ）· Content / Segmentation"
+          lead="把全部评分表的阶段合并后统一计算（分子之和 ÷ 分母之和）。tIoU / mAP 见上方「分层平均」。"
+          loading={metricsLoading}
+          empty={!globalMetrics || globalMetrics.formCount === 0}
+          summary={
+            globalMetrics
+              ? `评分表 ${globalMetrics.pooled.level2.formCount} · 阶段总数 ${globalMetrics.pooled.level2.phaseTotal}`
               : undefined
           }
           onRefresh={() => void loadGlobalMetrics()}
@@ -1068,16 +1100,6 @@ export default function AdminPage() {
               ? (() => {
                   const p = globalMetrics.pooled.level2;
                   return [
-                    {
-                      label: "Mean tIoU",
-                      value: formatMetricNumber(p.meanTemporalIoU, 3),
-                      hint: `时间有效阶段平均 IoU · n=${p.iouPhaseCount}`,
-                    },
-                    {
-                      label: "mAP@IoU",
-                      value: formatMetricNumber(p.mapAtIoU, 3),
-                      hint: `阈值 0.50:0.05:0.95 · 分母=全部阶段 ${p.phaseTotal}`,
-                    },
                     {
                       label: "Segmentation Correct Rate",
                       value: formatMetricRate(p.segmentationCorrectRate),

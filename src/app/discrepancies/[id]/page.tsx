@@ -385,9 +385,8 @@ export default function DiscrepancyResolvePage() {
             <strong>
               有 {detail.progress.contestedCount} 项三位专家均已提交但仍未达成一致。
             </strong>{" "}
-              选择题必须三人答案完全相同；时间窗口需任意两人相差不超过{" "}
-            {detail.timingThresholdSec ?? 3}{" "}
-            秒。一旦三位专家当前答案已一致，该字段会立即标记为已解决，不必等第三人再提交。这些项会继续以粉色标出，请协商后重新提交。
+              选择题必须三人答案完全相同。Level 2 时间边界不再走 discrepancy
+            （每位专家的阶段时间平行保留）。一旦三位专家当前答案已一致，该字段会立即标记为已解决，不必等第三人再提交。这些项会继续以粉色标出，请协商后重新提交。
           </div>
         ) : null}
 

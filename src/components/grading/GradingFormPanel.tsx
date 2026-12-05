@@ -518,14 +518,12 @@ export function GradingFormPanel({
     );
   }
 
-  /** One DiscSolve control for an entire Level 2 phase block. */
+  /** One DiscSolve control for Level 2 categorical phase fields (not timing). */
   function PhaseDiscSolve({ phaseIndex }: { phaseIndex: number }) {
     if (!showDiscrepancySolve || !onToggleDiscrepancySolve) return null;
     const paths = [
       `level2.phases.${phaseIndex}.segmentationCorrect`,
       `level2.phases.${phaseIndex}.contentCorrect`,
-      `level2.phases.${phaseIndex}.trueStartTime`,
-      `level2.phases.${phaseIndex}.trueEndTime`,
     ];
     const selected = paths.some((p) => Boolean(discrepancySolvePaths?.has(p)));
     return (
@@ -538,7 +536,7 @@ export function GradingFormPanel({
             );
           } else {
             const hot = paths.filter((p) => isHot(p));
-            onToggleDiscrepancySolve(hot.length > 0 ? hot : paths.slice(0, 2));
+            onToggleDiscrepancySolve(hot.length > 0 ? hot : paths);
           }
         }}
       />
@@ -1090,9 +1088,7 @@ export function GradingFormPanel({
               style={
                 isHot(`level2.phases.${i}.segmentationCorrect`) ||
                 isHot(`level2.phases.${i}.contentCorrect`) ||
-                isHot(`level2.phases.${i}.phaseErrorType`) ||
-                isHot(`level2.phases.${i}.trueStartTime`) ||
-                isHot(`level2.phases.${i}.trueEndTime`)
+                isHot(`level2.phases.${i}.phaseErrorType`)
                   ? {
                       background: "#fce7f3",
                       boxShadow: "inset 0 0 0 1px #f9a8d4",
@@ -1270,7 +1266,6 @@ export function GradingFormPanel({
               <FieldAnchor
                 id={`l2-phase-${i}-trueStart`}
                 error={hasError(`l2-phase-${i}-trueStart`)}
-                highlight={isHot(`level2.phases.${i}.trueStartTime`)}
                 style={{ marginTop: 8, padding: 6, borderRadius: 6 }}
               >
                 <label style={{ display: "grid", gap: 4 }}>
@@ -1309,7 +1304,7 @@ export function GradingFormPanel({
                         : {}),
                       border: hasError(`l2-phase-${i}-trueStart`)
                         ? "1px solid var(--danger-line)"
-                        : timingIncorrect || isHot(`level2.phases.${i}.trueStartTime`)
+                        : timingIncorrect
                           ? "1px solid rgba(42, 122, 114, 0.45)"
                           : undefined,
                       background: hasError(`l2-phase-${i}-trueStart`)
@@ -1324,7 +1319,6 @@ export function GradingFormPanel({
               <FieldAnchor
                 id={`l2-phase-${i}-trueEnd`}
                 error={hasError(`l2-phase-${i}-trueEnd`)}
-                highlight={isHot(`level2.phases.${i}.trueEndTime`)}
                 style={{ marginTop: 8, padding: 6, borderRadius: 6 }}
               >
                 <label style={{ display: "grid", gap: 4 }}>
@@ -1369,7 +1363,7 @@ export function GradingFormPanel({
                         : {}),
                       border: hasError(`l2-phase-${i}-trueEnd`)
                         ? "1px solid var(--danger-line)"
-                        : timingIncorrect || isHot(`level2.phases.${i}.trueEndTime`)
+                        : timingIncorrect
                           ? "1px solid rgba(42, 122, 114, 0.45)"
                           : undefined,
                       background: hasError(`l2-phase-${i}-trueEnd`)
