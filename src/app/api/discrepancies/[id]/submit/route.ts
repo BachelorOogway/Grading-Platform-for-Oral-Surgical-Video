@@ -477,6 +477,9 @@ export async function POST(
           if (v == null || v === "") v = getFormPathRaw(incoming, rel);
           if (v != null && v !== "") setCategoricalRaw(next, rel, v);
         }
+        // Peers' stored L1 tallies (structureCorrectCount, etc.) must match
+        // the items after consensus overwrite; pooled metrics prefer these.
+        refreshLevel1ItemAggregates(next);
         await prisma.gradingResult.update({
           where: { id: a.gradingResult.id },
           data: { gradingData: stringifyJson(next) },
@@ -517,6 +520,7 @@ export async function POST(
           "level1.missedInstrumentsCount",
           mergedNames.length,
         );
+        refreshLevel1ItemAggregates(next);
         await prisma.gradingResult.update({
           where: { id: a.gradingResult.id },
           data: { gradingData: stringifyJson(next) },
