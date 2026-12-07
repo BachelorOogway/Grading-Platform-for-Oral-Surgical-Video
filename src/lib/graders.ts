@@ -1,5 +1,11 @@
-/** Every video is graded by exactly this many experts. */
-export const GRADERS_PER_VIDEO = 3;
+/** Independent initial graders per video. Discrepancy triggers use only these. */
+export const INITIAL_GRADERS_PER_VIDEO = 3;
+
+/** Slot reserved for the admin-designated final adjudicator. */
+export const ADJUDICATOR_SLOT = 4;
+
+/** @deprecated Use INITIAL_GRADERS_PER_VIDEO. Kept so existing call sites stay on the initial trio. */
+export const GRADERS_PER_VIDEO = INITIAL_GRADERS_PER_VIDEO;
 
 export function isTiebreakerSlot(slot: number | null | undefined) {
   return Number(slot) === GRADERS_PER_VIDEO;

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/adminAuth";
+import { ADJUDICATOR_SLOT } from "@/lib/graders";
 
 export async function POST(req: Request) {
   const denied = await requireAdmin(req);
@@ -59,13 +60,44 @@ export async function POST(req: Request) {
         where: { aiOutputId: assignment.aiOutputId },
         select: { id: true },
       });
-      if (items.length > 0) {
-        await tx.discrepancyVote.deleteMany({
-          where: { discrepancyItemId: { in: items.map((i) => i.id) } },
+      if (assignment.graderSlot === ADJUDICATOR_SLOT) {
+        await tx.discrepancyItem.updateMany({
+          where: {
+            aiOutputId: assignment.aiOutputId,
+            status: "RESOLVED",
+            NOT: { resolvedValue: "timing_discrepancy_disabled" },
+          },
+          data: { status: "OPEN", resolvedValue: null },
         });
-        await tx.discrepancyItem.deleteMany({
-          where: { aiOutputId: assignment.aiOutputId },
+      } else {
+        if (items.length > 0) {
+          await tx.discrepancyVote.deleteMany({
+            where: { discrepancyItemId: { in: items.map((i) => i.id) } },
+          });
+          await tx.discrepancyItem.deleteMany({
+            where: { aiOutputId: assignment.aiOutputId },
+          });
+        }
+        const finals = await tx.taskAssignment.findMany({
+          where: {
+            aiOutputId: assignment.aiOutputId,
+            graderSlot: ADJUDICATOR_SLOT,
+          },
+          select: { id: true },
         });
+        if (finals.length > 0) {
+          await tx.gradingResult.deleteMany({
+            where: { taskAssignmentId: { in: finals.map((f) => f.id) } },
+          });
+          await tx.taskAssignment.updateMany({
+            where: { id: { in: finals.map((f) => f.id) } },
+            data: {
+              status: "PENDING",
+              regradeNote: "初评已退回，三人重新完成后再终评。",
+              regradeRequestedAt: new Date(),
+            },
+          });
+        }
       }
       return items.length;
     });

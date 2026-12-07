@@ -26,6 +26,8 @@ model Expert {
   expertId     String           @unique
   name         String
   passwordHash String
+  /// Designated final adjudicator. At most one expert should be true.
+  isFinalAdjudicator Boolean     @default(false)
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
 

@@ -157,6 +157,7 @@ export async function GET(
 
   return NextResponse.json({
     taskAssignmentId: assignment.id,
+    aiOutputId: assignment.aiOutputId,
     status: assignment.status,
     /** DB slot (claim order) — prefer graderRoundSlot for UI. */
     graderSlot: assignment.graderSlot,

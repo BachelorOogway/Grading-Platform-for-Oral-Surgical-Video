@@ -26,6 +26,7 @@ export async function GET(req: Request) {
       videoOutputId: r.taskAssignment.aiOutput.videoOutputId,
       expertId: r.taskAssignment.expert.expertId,
       kind: r.taskAssignment.kind,
+      graderSlot: r.taskAssignment.graderSlot,
     })),
   );
 

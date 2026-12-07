@@ -36,6 +36,7 @@ type PriorGrader = {
 
 type TaskDetail = {
   taskAssignmentId: string;
+  aiOutputId?: string;
   status: "PENDING" | "COMPLETED";
   graderSlot?: number;
   /** Position in this grading round by who submitted first (1/2/3). */
@@ -119,7 +120,9 @@ export default function TaskGradingPage() {
   );
   const formComplete = incomplete.length === 0;
 
-  const isTiebreaker = Boolean(task?.consensus?.isTiebreaker);
+  // Initial graders score independently. Only the designated adjudicator
+  // sees the other forms, on the final-review page.
+  const isTiebreaker = false;
   const disagreements = task?.consensus?.disagreements ?? [];
   const priorGraders = task?.consensus?.priorGraders ?? [];
   const highlightPaths = useMemo(() => {
@@ -222,6 +225,10 @@ export default function TaskGradingPage() {
     fetch(`/api/tasks/${taskId}?expertId=${encodeURIComponent(id)}`)
       .then((r) => r.json())
       .then((data) => {
+        if (data?.graderSlot === 4 && data?.aiOutputId) {
+          router.push(`/adjudicate/${data.aiOutputId}`);
+          return;
+        }
         setTask(data);
         const open = Array.isArray(data.openDiscrepancies)
           ? data.openDiscrepancies.map(
@@ -387,7 +394,7 @@ export default function TaskGradingPage() {
               评分 · {task.aiOutput.videoOutputId}
               <span className="muted" style={{ fontSize: 16, fontWeight: 500 }}>
                 {" "}
-                · Grader {task.graderRoundSlot ?? task.graderSlot ?? "?"}/3
+                · 初评 {task.graderRoundSlot ?? task.graderSlot ?? "?"}/3
               </span>
             </h1>
             <p className="page-lead" style={{ marginBottom: 12 }}>

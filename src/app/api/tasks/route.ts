@@ -5,7 +5,7 @@ import {
   isInRanges,
   syncSharedAssignmentsForExpert,
 } from "@/lib/assignmentConfig";
-import { GRADERS_PER_VIDEO } from "@/lib/graders";
+import { ADJUDICATOR_SLOT, INITIAL_GRADERS_PER_VIDEO } from "@/lib/graders";
 import { prisma } from "@/lib/prisma";
 import { parseVideoNumber } from "@/lib/videoId";
 
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
 
   const expert = await prisma.expert.findUnique({
     where: { expertId },
-    select: { id: true, expertId: true },
+    select: { id: true, expertId: true, isFinalAdjudicator: true },
   });
   if (!expert) {
     return NextResponse.json({ error: "expert not found" }, { status: 404 });
@@ -89,11 +89,14 @@ export async function GET(req: Request) {
     select: { id: true, videoOutputId: true },
   });
 
-  const counts = await prisma.taskAssignment.groupBy({
-    by: ["aiOutputId"],
-    _count: { _all: true },
+  const initialAssignments = await prisma.taskAssignment.findMany({
+    where: { graderSlot: { lt: ADJUDICATOR_SLOT } },
+    select: { aiOutputId: true },
   });
-  const countByAi = new Map(counts.map((c) => [c.aiOutputId, c._count._all]));
+  const countByAi = new Map<string, number>();
+  for (const row of initialAssignments) {
+    countByAi.set(row.aiOutputId, (countByAi.get(row.aiOutputId) ?? 0) + 1);
+  }
 
   const myAiIds = new Set(assignments.map((a) => a.aiOutputId));
 
@@ -104,13 +107,14 @@ export async function GET(req: Request) {
       if (n === null) return false;
       if (!isInRanges(n, config.exclusiveRanges)) return false;
       if (myAiIds.has(o.id)) return false;
-      return (countByAi.get(o.id) ?? 0) < GRADERS_PER_VIDEO;
+      if (expert.isFinalAdjudicator) return false;
+      return (countByAi.get(o.id) ?? 0) < INITIAL_GRADERS_PER_VIDEO;
     })
     .map((o) => ({
       videoOutputId: o.videoOutputId,
       videoNumber: parseVideoNumber(o.videoOutputId),
       slotsTaken: countByAi.get(o.id) ?? 0,
-      slotsTotal: GRADERS_PER_VIDEO,
+      slotsTotal: INITIAL_GRADERS_PER_VIDEO,
     }))
     .sort((a, b) => (a.videoNumber ?? 0) - (b.videoNumber ?? 0));
 
@@ -156,7 +160,7 @@ export async function GET(req: Request) {
         status: d.status,
         taskAssignmentId: myAssignment?.id ?? null,
         submittedCount: d.votes.length,
-        total: GRADERS_PER_VIDEO,
+        total: INITIAL_GRADERS_PER_VIDEO,
         mySubmitted: Boolean(myVote),
         myChoice: myVote?.choice ?? null,
         videoHasPendingGrader: anyPending,
@@ -164,13 +168,56 @@ export async function GET(req: Request) {
     })
     .filter((d) => !d.mySubmitted && !d.videoHasPendingGrader);
 
+  const finalReviews = expert.isFinalAdjudicator
+    ? (
+        await prisma.taskAssignment.findMany({
+          where: {
+            expertId: expert.id,
+            graderSlot: ADJUDICATOR_SLOT,
+            status: "PENDING",
+          },
+          include: {
+            aiOutput: {
+              select: {
+                videoOutputId: true,
+                assignments: {
+                  where: { graderSlot: { lt: ADJUDICATOR_SLOT } },
+                  select: { status: true },
+                },
+                discrepancies: {
+                  where: { status: "OPEN" },
+                  select: { id: true },
+                },
+              },
+            },
+          },
+          orderBy: { assignedAt: "asc" },
+        })
+      )
+        .filter((a) => {
+          const initials = a.aiOutput.assignments;
+          return (
+            initials.length >= INITIAL_GRADERS_PER_VIDEO &&
+            initials.every((s) => s.status === "COMPLETED")
+          );
+        })
+        .map((a) => ({
+          taskAssignmentId: a.id,
+          aiOutputId: a.aiOutputId,
+          videoOutputId: a.aiOutput.videoOutputId,
+          openCount: a.aiOutput.discrepancies.length,
+        }))
+    : [];
+
   return NextResponse.json({
     config,
-    gradersPerVideo: GRADERS_PER_VIDEO,
+    isFinalAdjudicator: expert.isFinalAdjudicator,
+    gradersPerVideo: INITIAL_GRADERS_PER_VIDEO,
     pending,
     completed,
     claimable,
-    discrepancies,
+    discrepancies: [],
+    finalReviews,
     sharedPending: pending.filter((p) => p.kind === AssignmentKind.SHARED),
     exclusivePending: pending.filter((p) => p.kind === AssignmentKind.EXCLUSIVE),
   });

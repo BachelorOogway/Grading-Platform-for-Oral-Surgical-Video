@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/adminAuth";
-import { GRADERS_PER_VIDEO } from "@/lib/graders";
+import { ADJUDICATOR_SLOT, INITIAL_GRADERS_PER_VIDEO } from "@/lib/graders";
 import { classifyVideoOutputId, getAssignmentConfig } from "@/lib/assignmentConfig";
 
 export async function POST(req: Request) {
@@ -21,10 +21,16 @@ export async function POST(req: Request) {
 
   const expert = await prisma.expert.findUnique({
     where: { expertId: expertIdHuman },
-    select: { id: true },
+    select: { id: true, isFinalAdjudicator: true },
   });
   if (!expert) {
     return NextResponse.json({ error: "expert not found" }, { status: 404 });
+  }
+  if (expert.isFinalAdjudicator) {
+    return NextResponse.json(
+      { error: "终评者不分配初评任务" },
+      { status: 403 },
+    );
   }
 
   const aiOutput = await prisma.aiOutput.findUnique({
@@ -55,21 +61,19 @@ export async function POST(req: Request) {
   }
 
   const siblings = await prisma.taskAssignment.findMany({
-    where: { aiOutputId: aiOutput.id },
+    where: { aiOutputId: aiOutput.id, graderSlot: { lt: ADJUDICATOR_SLOT } },
     select: { graderSlot: true },
   });
-  if (siblings.length >= GRADERS_PER_VIDEO) {
+  if (siblings.length >= INITIAL_GRADERS_PER_VIDEO) {
     return NextResponse.json(
-      { error: `该视频已有 ${GRADERS_PER_VIDEO} 位评分者` },
+      { error: `该视频已有 ${INITIAL_GRADERS_PER_VIDEO} 位初评者` },
       { status: 409 },
     );
   }
 
-  // Slot 3 is the tiebreaker; leaving everyone on the default slot 1 would
-  // silently disable the side-by-side consensus view and discrepancy solve.
   const usedSlots = new Set(siblings.map((s) => s.graderSlot));
   let graderSlot = 1;
-  while (usedSlots.has(graderSlot) && graderSlot <= GRADERS_PER_VIDEO) {
+  while (usedSlots.has(graderSlot) && graderSlot <= INITIAL_GRADERS_PER_VIDEO) {
     graderSlot += 1;
   }
 

@@ -78,6 +78,7 @@ function FieldAnchor({
               background: "#fce7f3",
               boxShadow: "inset 0 0 0 1px #f9a8d4",
               borderRadius: 8,
+              pointerEvents: "auto",
             }
           : null),
       }}
@@ -470,6 +471,8 @@ type Props = {
   hideSubmit?: boolean;
   domPrefix?: string;
   hideLiveMetrics?: boolean;
+  /** When set, Level 1–3 inputs outside pink discrepancy blocks are not editable. */
+  lockToHighlights?: boolean;
 };
 
 export function GradingFormPanel({
@@ -493,6 +496,7 @@ export function GradingFormPanel({
   hideSubmit = false,
   domPrefix = "",
   hideLiveMetrics = false,
+  lockToHighlights = false,
 }: Props) {
   const l1 = parsed.level1;
   const l2 = parsed.level2;
@@ -695,6 +699,7 @@ export function GradingFormPanel({
         </div>
       ) : null}
       {incompleteBanner}
+      <div style={lockToHighlights ? { pointerEvents: "none" } : undefined}>
       <div className="grading-card">
         <div className="grading-card-title">Level 1 — Perception</div>
 
@@ -1113,6 +1118,7 @@ export function GradingFormPanel({
                   ? {
                       background: "#fce7f3",
                       boxShadow: "inset 0 0 0 1px #f9a8d4",
+                      pointerEvents: "auto",
                     }
                   : undefined
               }
@@ -1829,6 +1835,7 @@ mAP@IoU = (1/|T|) Σ_τ P(τ)`}
             />
           </label>
         </FieldAnchor>
+      </div>
       </div>
 
       <div className="grading-card">

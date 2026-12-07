@@ -4,16 +4,15 @@ import { parseJsonSafe, stringifyJson } from "@/lib/json";
 import {
   describeCategoricalPath,
   findCategoricalDisagreements,
-  mergeMissedInstrumentNames,
-  missedInstrumentCountOf,
-  setCategoricalRaw,
 } from "@/lib/categoricalFields";
 import {
+  ADJUDICATOR_SLOT,
   completedInSubmitOrder,
   GRADERS_PER_VIDEO,
   isSubmissionOrderTiebreaker,
   type GradingOrderPeer,
 } from "@/lib/graders";
+import { ensureAdjudicatorAssignment } from "@/lib/adjudicatorAssign";
 import {
   autoOpenDisagreements,
   openDiscrepancyItems,
@@ -68,6 +67,12 @@ export async function POST(
 
     if (!assignment) {
       return NextResponse.json({ error: "task not found" }, { status: 404 });
+    }
+    if (assignment.graderSlot === ADJUDICATOR_SLOT) {
+      return NextResponse.json(
+        { error: "终评请使用终评界面提交" },
+        { status: 409 },
+      );
     }
 
     const expert = await prisma.expert.findUnique({
@@ -186,47 +191,21 @@ export async function POST(
       },
     });
 
-    // When every grader reports the same missed-instrument count, union their
-    // free-text names into every saved grading (GT / metrics read this list).
+    // Initial graders only. Their saved answers stay as submitted so ground
+    // truth keeps every expert's own record. The adjudicator's seed concatenates
+    // text later and does not write back onto these rows.
     const after = await prisma.taskAssignment.findMany({
-      where: { aiOutputId: assignment.aiOutputId, status: "COMPLETED" },
+      where: {
+        aiOutputId: assignment.aiOutputId,
+        status: "COMPLETED",
+        graderSlot: { lt: ADJUDICATOR_SLOT },
+      },
       include: { gradingResult: true },
+      orderBy: { graderSlot: "asc" },
     });
-    if (after.length >= GRADERS_PER_VIDEO) {
-      const gs = after.flatMap((a) => {
-        if (!a.gradingResult) return [];
-        const g = parseJsonSafe(a.gradingResult.gradingData, null);
-        return g && typeof g === "object" ? [g] : [];
-      });
-      if (gs.length >= GRADERS_PER_VIDEO) {
-        const counts = gs.map((g) => missedInstrumentCountOf(g));
-        const sameCount = counts.every((c) => c === counts[0]);
-        const countOpen = await prisma.discrepancyItem.findFirst({
-          where: {
-            aiOutputId: assignment.aiOutputId,
-            fieldPath: "level1.missedInstrumentsCount",
-            status: "OPEN",
-          },
-        });
-        if (sameCount && !countOpen) {
-          const merged = mergeMissedInstrumentNames(gs);
-          for (const a of after) {
-            if (!a.gradingResult) continue;
-            const gd = parseJsonSafe(a.gradingResult.gradingData, {});
-            const next = structuredClone(gd ?? {});
-            setCategoricalRaw(next, "level1.missedInstruments", merged);
-            setCategoricalRaw(next, "level1.missedInstrumentsCount", merged.length);
-            await prisma.gradingResult.update({
-              where: { id: a.gradingResult.id },
-              data: { gradingData: stringifyJson(next) },
-            });
-          }
-        }
-      }
-    }
 
-    // Absolute agreement: open a discrepancy as soon as any pair of completed
-    // graders disagree on a categorical button field (incl. safety check).
+    // Absolute agreement among the initial graders: any pairwise categorical
+    // disagreement opens a discrepancy for the final adjudicator.
     if (after.length >= 2) {
       const completedGs = after.flatMap((a) => {
         if (!a.gradingResult) return [];
@@ -238,6 +217,10 @@ export async function POST(
         autoOpenDisagreements(...completedGs),
         expert.expertId,
       );
+    }
+
+    if (after.length >= GRADERS_PER_VIDEO) {
+      await ensureAdjudicatorAssignment(assignment.aiOutputId);
     }
 
     // Level 2 timing: >3s apart on a bound or on the window length

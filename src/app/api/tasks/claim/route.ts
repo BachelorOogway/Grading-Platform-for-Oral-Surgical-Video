@@ -4,7 +4,7 @@ import {
   classifyVideoOutputId,
   getAssignmentConfig,
 } from "@/lib/assignmentConfig";
-import { GRADERS_PER_VIDEO } from "@/lib/graders";
+import { ADJUDICATOR_SLOT, INITIAL_GRADERS_PER_VIDEO } from "@/lib/graders";
 import { prisma } from "@/lib/prisma";
 
 export async function POST(req: Request) {
@@ -21,10 +21,16 @@ export async function POST(req: Request) {
 
   const expert = await prisma.expert.findUnique({
     where: { expertId: expertIdHuman },
-    select: { id: true },
+    select: { id: true, isFinalAdjudicator: true },
   });
   if (!expert) {
     return NextResponse.json({ error: "expert not found" }, { status: 404 });
+  }
+  if (expert.isFinalAdjudicator) {
+    return NextResponse.json(
+      { error: "终评者不参与初评认领。三人初评完成后，视频会出现在终评列表。" },
+      { status: 403 },
+    );
   }
 
   const config = await getAssignmentConfig();
@@ -58,18 +64,18 @@ export async function POST(req: Request) {
     }
 
     const existing = await tx.taskAssignment.findMany({
-      where: { aiOutputId: aiOutput.id },
+      where: { aiOutputId: aiOutput.id, graderSlot: { lt: ADJUDICATOR_SLOT } },
       select: { id: true, graderSlot: true },
       orderBy: { graderSlot: "asc" },
     });
 
-    if (existing.length >= GRADERS_PER_VIDEO) {
+    if (existing.length >= INITIAL_GRADERS_PER_VIDEO) {
       return { full: true as const };
     }
 
     const usedSlots = new Set(existing.map((e) => e.graderSlot));
     let slot = 1;
-    while (usedSlots.has(slot) && slot <= GRADERS_PER_VIDEO) slot += 1;
+    while (usedSlots.has(slot) && slot <= INITIAL_GRADERS_PER_VIDEO) slot += 1;
 
     const created = await tx.taskAssignment.create({
       data: {
@@ -90,7 +96,7 @@ export async function POST(req: Request) {
 
   if ("full" in result && result.full) {
     return NextResponse.json(
-      { error: `该视频已有 ${GRADERS_PER_VIDEO} 位评分者` },
+      { error: `该视频已有 ${INITIAL_GRADERS_PER_VIDEO} 位初评者` },
       { status: 409 },
     );
   }

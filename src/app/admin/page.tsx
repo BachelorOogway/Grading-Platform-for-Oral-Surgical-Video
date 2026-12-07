@@ -134,6 +134,7 @@ export default function AdminPage() {
     {
       expertId: string;
       name: string;
+      isFinalAdjudicator?: boolean;
       createdAt: string;
       assignmentCount?: number;
       gradingCount?: number;
@@ -315,6 +316,23 @@ export default function AdminPage() {
     } finally {
       setExpertLoading(false);
     }
+  }
+
+  async function onSetAdjudicator(expertId: string) {
+    setExpertInfo(null);
+    const res = await fetch("/api/admin/experts", {
+      method: "PATCH",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expertId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setExpertInfo(`设置终评者失败：${data?.error || res.status}`);
+      return;
+    }
+    setExpertInfo(`已将 ${expertId} 设为终评者。三名初评都完成的视频会进入其终评列表。`);
+    await loadExperts();
   }
 
   async function onRemoveExpert(ex: {
@@ -716,10 +734,24 @@ export default function AdminPage() {
                 >
                   <span>
                     <code>{ex.expertId}</code> — {ex.name}
+                    {ex.isFinalAdjudicator ? (
+                      <span className="badge badge-warn" style={{ marginLeft: 8 }}>
+                        终评者
+                      </span>
+                    ) : null}
                     <span className="muted" style={{ marginLeft: 8 }}>
                       任务 {ex.assignmentCount ?? 0} · 评分 {ex.gradingCount ?? 0}
                     </span>
                   </span>
+                  <span style={{ display: "flex", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={ex.isFinalAdjudicator}
+                    onClick={() => void onSetAdjudicator(ex.expertId)}
+                  >
+                    {ex.isFinalAdjudicator ? "当前终评者" : "设为终评者"}
+                  </button>
                   <button
                     type="button"
                     className="btn btn-ghost"
@@ -728,6 +760,7 @@ export default function AdminPage() {
                   >
                     {removingExpertId === ex.expertId ? "删除中…" : "删除"}
                   </button>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -753,7 +786,7 @@ export default function AdminPage() {
             </button>
           </div>
           <p className="page-lead" style={{ marginTop: 10, marginBottom: 12 }}>
-            每位专家已认领、已提交、仍待完成的视频。每个视频最多 3 位专家。
+            每位专家已认领、已提交、仍待完成的视频。每个视频 3 位初评者，另有 1 位管理员指定的终评者。
           </p>
           {progress ? (
             <div className="muted" style={{ marginBottom: 12, fontSize: 13 }}>
@@ -933,7 +966,7 @@ export default function AdminPage() {
 
         <MetricSection
           title="Level 1 全局指标"
-          lead="汇总全部已提交评分表上的术式类型与空间定位 Correct/Incorrect 判定。"
+          lead="只用终评者提交的评分。术式类型与空间定位的 Correct/Incorrect 不再混入三名初评者的各自答案。"
           loading={metricsLoading}
           empty={!globalMetrics || globalMetrics.formCount === 0}
           summary={
@@ -1189,10 +1222,10 @@ export default function AdminPage() {
           title="Level 4 · AI vs Expert"
           lead="全部评分表 × 全部 OSATS 维度（6 维，不含 Use of Assistants）上，AI 分数与专家分数的对齐指标（MAE / LCC / SROCC）。专家表单不展示 AI 分，以免干扰判断。"
           loading={metricsLoading}
-          empty={!globalMetrics || globalMetrics.formCount === 0}
+          empty={!globalMetrics || globalMetrics.level4.formCount === 0}
           summary={
             globalMetrics
-              ? `评分表 ${globalMetrics.formCount} · 分数成对样本 ${globalMetrics.level4.pairCount}`
+              ? `评分表 ${globalMetrics.level4.formCount} · 分数成对样本 ${globalMetrics.level4.pairCount}`
               : undefined
           }
           onRefresh={() => void loadGlobalMetrics()}
@@ -1223,7 +1256,7 @@ export default function AdminPage() {
           title="专家间一致性 · iccAbsoluteAgreement"
           lead="对所有已有 ≥2 位专家提交 Level4 分数的视频计算：每对专家算 ICC(2,1) 绝对一致性，再 Fisher-z 汇总为一个总体值（不再区分 SHARED）。"
           loading={metricsLoading}
-          empty={!globalMetrics || globalMetrics.formCount === 0}
+          empty={!globalMetrics || globalMetrics.level4.formCount === 0}
           summary={
             globalMetrics
               ? `多专家视频 ${globalMetrics.interExpert.sharedVideoCount} · 专家 ${globalMetrics.interExpert.sharedExpertCount} · 专家对 ${globalMetrics.interExpert.expertPairCount}${

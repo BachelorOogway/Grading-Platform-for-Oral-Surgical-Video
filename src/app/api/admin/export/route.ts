@@ -23,6 +23,7 @@ import {
   videoAutoFailAny,
 } from "@/lib/groundTruthExport";
 import { requireAdmin } from "@/lib/adminAuth";
+import { ADJUDICATOR_SLOT } from "@/lib/graders";
 
 function csvEscape(value: unknown) {
   if (value === null || value === undefined) return '""';
@@ -491,6 +492,7 @@ export async function GET(req: Request) {
       videoOutputId: r.taskAssignment.aiOutput.videoOutputId,
       expertId: r.taskAssignment.expert.expertId,
       kind: r.taskAssignment.kind,
+      graderSlot: r.taskAssignment.graderSlot,
     })),
   );
 
@@ -781,6 +783,9 @@ export async function GET(req: Request) {
       })(),
     ];
 
+    if (ta.graderSlot !== ADJUDICATOR_SLOT) {
+      for (let c = 3; c <= 34 && c < row.length; c++) row[c] = "";
+    }
     lines.push(row.map(csvEscape).join(","));
   }
 

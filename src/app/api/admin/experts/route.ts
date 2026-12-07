@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/adminAuth";
+import { syncAdjudicatorAssignments } from "@/lib/adjudicatorAssign";
 
 function formatExpertId(seq: number) {
   return `EXP-${String(seq).padStart(3, "0")}`;
@@ -24,6 +25,7 @@ export async function GET(req: Request) {
     select: {
       expertId: true,
       name: true,
+      isFinalAdjudicator: true,
       createdAt: true,
       _count: { select: { assignments: true, grading: true } },
     },
@@ -34,6 +36,7 @@ export async function GET(req: Request) {
     items: experts.map((e) => ({
       expertId: e.expertId,
       name: e.name,
+      isFinalAdjudicator: e.isFinalAdjudicator,
       createdAt: e.createdAt,
       assignmentCount: e._count.assignments,
       gradingCount: e._count.grading,
@@ -116,5 +119,39 @@ export async function DELETE(req: Request) {
     name: expert.name,
     deletedAssignments: assignmentCount,
     deletedGradings: gradingCount,
+  });
+}
+
+/** Designate exactly one final adjudicator. */
+export async function PATCH(req: Request) {
+  const denied = await requireAdmin(req);
+  if (denied) return denied;
+
+  const body = await req.json().catch(() => ({}));
+  const expertId = String(body?.expertId ?? "").trim();
+  if (!expertId) {
+    return NextResponse.json({ error: "expertId required" }, { status: 400 });
+  }
+
+  const expert = await prisma.expert.findUnique({
+    where: { expertId },
+    select: { id: true, expertId: true, name: true },
+  });
+  if (!expert) {
+    return NextResponse.json({ error: "expert not found" }, { status: 404 });
+  }
+
+  await prisma.expert.updateMany({ data: { isFinalAdjudicator: false } });
+  await prisma.expert.update({
+    where: { id: expert.id },
+    data: { isFinalAdjudicator: true },
+  });
+  await syncAdjudicatorAssignments(expert.id);
+
+  return NextResponse.json({
+    ok: true,
+    expertId: expert.expertId,
+    name: expert.name,
+    isFinalAdjudicator: true,
   });
 }

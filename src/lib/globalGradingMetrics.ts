@@ -25,6 +25,7 @@ import {
   computeLevel2TemporalHierarchy,
   type Level2TemporalHierarchy,
 } from "./hierarchicalTemporal";
+import { ADJUDICATOR_SLOT } from "./graders";
 
 export type {
   Level3GlobalMetrics,
@@ -284,17 +285,22 @@ export type GradingResultRow = {
   videoOutputId?: string;
   expertId?: string;
   kind?: string;
+  /** 4 = final adjudicator. Level 1–3 metrics use only this slot. */
+  graderSlot?: number;
 };
 
 /** Build all Level 1–4 global metrics from grading rows + AI parsed outputs. */
 export function computeGlobalGradingMetrics(
   rows: GradingResultRow[],
 ): GlobalGradingMetrics {
-  const level1Forms = rows.map((r) => level1SignalsFromGradingData(r.gradingData));
-  const level2Forms = rows.map((r) =>
+  // Level 1–3 (per-form and pooled) use only the final adjudicator.
+  // Level 4 / Level 5 keep every expert's scores.
+  const finalRows = rows.filter((r) => r.graderSlot === ADJUDICATOR_SLOT);
+  const level1Forms = finalRows.map((r) => level1SignalsFromGradingData(r.gradingData));
+  const level2Forms = finalRows.map((r) =>
     level2SignalsFromGradingData(r.gradingData, r.parsedData),
   );
-  const level3Forms = rows.map((r) =>
+  const level3Forms = finalRows.map((r) =>
     level3SignalsFromGradingData(
       r.gradingData,
       aiCompletedFromParsedData(r.parsedData),
@@ -320,16 +326,16 @@ export function computeGlobalGradingMetrics(
   );
 
   return {
-    formCount: rows.length,
+    formCount: finalRows.length,
     level1: computeLevel1GlobalMetrics(level1Forms),
     level2: computeLevel2GlobalMetrics(level2Forms),
     level3: computeLevel3GlobalMetrics(level3Forms),
     level4: computeLevel4GlobalMetrics(level4Pairs, rows.length),
     interExpert,
     level5,
-    pooled: computePooledGlobalMetrics(rows.map((r) => r.gradingData)),
+    pooled: computePooledGlobalMetrics(finalRows.map((r) => r.gradingData)),
     temporalHierarchy: computeLevel2TemporalHierarchy(
-      rows.map((r) => ({
+      finalRows.map((r) => ({
         videoOutputId: r.videoOutputId,
         expertId: r.expertId,
         gradingData: r.gradingData,
