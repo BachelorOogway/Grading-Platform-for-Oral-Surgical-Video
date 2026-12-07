@@ -21,17 +21,14 @@ const TEXT_KEYS = new Set([
 
 /**
  * Paths the final adjudicator may change: the fields that still disagree,
- * plus the follow-up text for that same question. A matching sibling question
- * on the same phase is not included.
+ * plus the same follow-ups a normal grading form would open (error type,
+ * correction text, and true start/end when timing is the disputed question).
+ * A different question on the same phase is not included.
  */
 export function adjudicatorEditablePaths(openPaths: string[]): Set<string> {
   const out = new Set<string>();
   for (const p of openPaths) {
-    if (p.endsWith(".trueStartTime") || p.endsWith(".trueEndTime")) continue;
-    for (const rel of relatedDiscrepancyPaths(p)) {
-      if (rel.endsWith(".trueStartTime") || rel.endsWith(".trueEndTime")) continue;
-      out.add(rel);
-    }
+    for (const rel of relatedDiscrepancyPaths(p)) out.add(rel);
   }
   return out;
 }

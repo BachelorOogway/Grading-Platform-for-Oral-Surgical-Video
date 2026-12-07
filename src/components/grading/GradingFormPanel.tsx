@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type {
   UseFormRegister,
   FieldErrors,
@@ -529,6 +529,9 @@ export function GradingFormPanel({
   }, [showErrors, incompleteFields]);
   const hasError = (id: string) => errorIds.has(id);
   const isHot = (path: string) => Boolean(highlightPaths?.has(path));
+  /** Follow-up inputs sit outside the pink question. Unlock them when that question is being adjudicated. */
+  const followUpStyle = (active: boolean): CSSProperties | undefined =>
+    lockToHighlights && active ? { pointerEvents: "auto" } : undefined;
   /**
    * Offered on every scored question, not only where the first two graders
    * disagreed — the tiebreaker may object to an answer they both gave.
@@ -1214,6 +1217,11 @@ export function GradingFormPanel({
                   error={hasError(`l2-phase-${i}-error`)}
                   highlight={isHot(`level2.phases.${i}.phaseErrorType`)}
                   className="grading-reason"
+                  style={followUpStyle(
+                    isHot(`level2.phases.${i}.contentCorrect`) ||
+                      isHot(`level2.phases.${i}.phaseErrorType`) ||
+                      isHot(`level2.phases.${i}.expertCorrectDescription`),
+                  )}
                 >
                   <div style={{ fontSize: 12, fontWeight: 700, color: "var(--warn)" }}>
                     Error type
@@ -1284,7 +1292,14 @@ export function GradingFormPanel({
                 <FieldAnchor
                   id={`l2-phase-${i}-correction`}
                   error={hasError(`l2-phase-${i}-correction`)}
-                  style={{ marginTop: 8 }}
+                  style={{
+                    marginTop: 8,
+                    ...followUpStyle(
+                      isHot(`level2.phases.${i}.contentCorrect`) ||
+                        isHot(`level2.phases.${i}.phaseErrorType`) ||
+                        isHot(`level2.phases.${i}.expertCorrectDescription`),
+                    ),
+                  }}
                 >
                   <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
                     Correct phase description
@@ -1310,7 +1325,17 @@ export function GradingFormPanel({
               <FieldAnchor
                 id={`l2-phase-${i}-trueStart`}
                 error={hasError(`l2-phase-${i}-trueStart`)}
-                style={{ marginTop: 8, padding: 6, borderRadius: 6 }}
+                style={{
+                  marginTop: 8,
+                  padding: 6,
+                  borderRadius: 6,
+                  ...followUpStyle(
+                    timingIncorrect &&
+                      (isHot(`level2.phases.${i}.segmentationCorrect`) ||
+                        isHot(`level2.phases.${i}.trueStartTime`) ||
+                        isHot(`level2.phases.${i}.trueEndTime`)),
+                  ),
+                }}
               >
                 <label style={{ display: "grid", gap: 4 }}>
                   True Start (HH:MM:SS)
@@ -1363,7 +1388,17 @@ export function GradingFormPanel({
               <FieldAnchor
                 id={`l2-phase-${i}-trueEnd`}
                 error={hasError(`l2-phase-${i}-trueEnd`)}
-                style={{ marginTop: 8, padding: 6, borderRadius: 6 }}
+                style={{
+                  marginTop: 8,
+                  padding: 6,
+                  borderRadius: 6,
+                  ...followUpStyle(
+                    timingIncorrect &&
+                      (isHot(`level2.phases.${i}.segmentationCorrect`) ||
+                        isHot(`level2.phases.${i}.trueStartTime`) ||
+                        isHot(`level2.phases.${i}.trueEndTime`)),
+                  ),
+                }}
               >
                 <label style={{ display: "grid", gap: 4 }}>
                   True End (HH:MM:SS)
