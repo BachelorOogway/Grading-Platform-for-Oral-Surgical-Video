@@ -13,7 +13,6 @@ import {
   hydrateGradingForm,
   loadGradingDraft,
   saveGradingDraft,
-  scrollToGradingField,
   type GradingForm,
 } from "@/lib/gradingForm";
 import { GradingFormPanel } from "@/components/grading/GradingFormPanel";
@@ -291,11 +290,7 @@ export default function TaskGradingPage() {
     }
 
     const missing = getGradingIncompleteFields(values, parsed);
-    if (missing.length > 0) {
-      setSubmitError(`还有 ${missing.length} 项未填完，请补全后再提交`);
-      requestAnimationFrame(() => scrollToGradingField(missing[0].id));
-      return;
-    }
+    if (missing.length > 0) return;
 
     setSubmitting(true);
     try {
@@ -324,7 +319,7 @@ export default function TaskGradingPage() {
   }
 
   function onInvalid() {
-    setSubmitError("还有未填完的必填项，已跳转到第一项并用红色标出");
+    setSubmitError(null);
   }
 
   const g1 = priorGraders[0];
@@ -364,6 +359,7 @@ export default function TaskGradingPage() {
           ? `Grader ${task.graderRoundSlot ?? 3} · ${task.expert.expertId} (you)`
           : undefined
       }
+      submitBlockers={submitError ? [submitError] : []}
       domPrefix={isTiebreaker ? "g3" : ""}
       hideLiveMetrics={isTiebreaker}
       highlightPaths={isTiebreaker ? highlightPaths : undefined}
@@ -434,8 +430,6 @@ export default function TaskGradingPage() {
             已标记 {selectedDisc.size} 项 discrepancy solve（提交时登记，不做 2:1 多数决）
           </div>
         ) : null}
-
-        {submitError ? <div className="notice notice-danger">{submitError}</div> : null}
 
         {isTiebreaker && g1 && g2 ? (
           <div

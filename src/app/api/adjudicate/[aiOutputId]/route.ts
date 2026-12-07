@@ -5,9 +5,11 @@ import { ADJUDICATOR_SLOT, INITIAL_GRADERS_PER_VIDEO } from "@/lib/graders";
 import { ensureAdjudicatorAssignment } from "@/lib/adjudicatorAssign";
 import { reconcileDiscrepancyItems } from "@/lib/discrepancyOpen";
 import {
+  adjudicationBlockerMessage,
   adjudicatorEditablePaths,
   buildAdjudicatorSeed,
   refreshLevel1ItemAggregates,
+  settledDiscrepancyToken,
 } from "@/lib/adjudicatorDraft";
 import {
   compareTokenForPath,
@@ -193,14 +195,15 @@ export async function POST(
   finalDoc.level5 = payload.level5;
   refreshLevel1ItemAggregates(finalDoc);
 
-  for (const item of openItems) {
-    const token = compareTokenForPath(item.fieldPath, getCategoricalRaw(finalDoc, item.fieldPath));
-    if (token == null) {
-      return NextResponse.json(
-        { error: `分歧项尚未裁定：${item.fieldPath}` },
-        { status: 400 },
-      );
-    }
+  const unsettled = openItems.filter(
+    (item) => settledDiscrepancyToken(finalDoc, item.fieldPath) == null,
+  );
+  if (unsettled.length > 0) {
+    const reasons = unsettled.map((item) => adjudicationBlockerMessage(item.fieldPath));
+    return NextResponse.json(
+      { error: "还有分歧项尚未裁定", reasons },
+      { status: 400 },
+    );
   }
 
   const gradingData = stringifyJson(finalDoc);
@@ -220,7 +223,7 @@ export async function POST(
   });
 
   for (const item of openItems) {
-    const token = compareTokenForPath(item.fieldPath, getCategoricalRaw(finalDoc, item.fieldPath));
+    const token = settledDiscrepancyToken(finalDoc, item.fieldPath);
     await prisma.discrepancyItem.update({
       where: { id: item.id },
       data: { status: "RESOLVED", resolvedValue: token },

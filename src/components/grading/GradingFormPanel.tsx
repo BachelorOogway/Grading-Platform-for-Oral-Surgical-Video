@@ -477,6 +477,8 @@ type Props = {
   hideLiveMetrics?: boolean;
   /** When set, Level 1–3 inputs outside pink discrepancy blocks are not editable. */
   lockToHighlights?: boolean;
+  /** Server-side reasons the form could not be submitted. Shown above Submit. */
+  submitBlockers?: string[];
 };
 
 export function GradingFormPanel({
@@ -501,16 +503,17 @@ export function GradingFormPanel({
   domPrefix = "",
   hideLiveMetrics = false,
   lockToHighlights = false,
+  submitBlockers = [],
 }: Props) {
   const l1 = parsed.level1;
   const l2 = parsed.level2;
   const formRef = useRef<HTMLFormElement>(null);
+  const blockerRef = useRef<HTMLDivElement>(null);
   const jumpToField = (fieldId: string) => {
     const id = domPrefix ? `${domPrefix}-${fieldId}` : fieldId;
     scrollToGradingField(id, formRef.current);
   };
   const [showErrors, setShowErrors] = useState(false);
-  const [jumpToId, setJumpToId] = useState<string | null>(null);
 
   const watchedStructures = watch("level1.structures");
   const watchedInstruments = watch("level1.instruments");
@@ -609,16 +612,17 @@ export function GradingFormPanel({
     });
   }, [watchedMissedPhases, setValue, completed]);
 
-  // Jump after red highlights paint
+  const blockerKey = submitBlockers.join("\n");
+  const showMissing = !completed && showErrors && incompleteFields.length > 0;
+  const showBlockers = showMissing || submitBlockers.length > 0;
+
   useEffect(() => {
-    if (!jumpToId || !showErrors) return;
-    const id = jumpToId;
+    if (!showBlockers) return;
     const timer = window.setTimeout(() => {
-      jumpToField(id);
-      setJumpToId(null);
+      blockerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [jumpToId, showErrors, errorIds]);
+  }, [showBlockers, blockerKey]);
 
   const metrics = buildLevel1LiveMetrics(formSnapshot);
 
@@ -626,11 +630,9 @@ export function GradingFormPanel({
     const missing = getGradingIncompleteFields(values ?? formSnapshot, parsed);
     if (missing.length > 0) {
       setShowErrors(true);
-      setJumpToId(missing[0].id);
       onInvalid?.();
     } else {
       setShowErrors(false);
-      setJumpToId(null);
     }
     return missing;
   }
@@ -652,36 +654,46 @@ export function GradingFormPanel({
     void handleSubmit(handleValidSubmit, handleValidationFail)();
   }
 
-  const incompleteBanner =
-    !completed && showErrors && incompleteFields.length > 0 ? (
-      <div className="notice notice-danger" style={{ borderWidth: 2, borderColor: "#e11d48" }}>
-        <div style={{ fontWeight: 700, marginBottom: 6, color: "#be123c" }}>
-          {incompleteFields.length} field{incompleteFields.length === 1 ? "" : "s"} still missing (marked in red) — click to jump
-        </div>
-        <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 180, overflow: "auto" }}>
-          {incompleteFields.map((m) => (
-            <li key={m.id} style={{ marginBottom: 4 }}>
-              <button
-                type="button"
-                onClick={() => jumpToField(m.id)}
-                style={{
-                  border: 0,
-                  background: "transparent",
-                  color: "#be123c",
-                  textDecoration: "underline",
-                  cursor: "pointer",
-                  padding: 0,
-                  font: "inherit",
-                  textAlign: "left",
-                }}
-              >
-                {m.message}
-              </button>
-            </li>
-          ))}
-        </ul>
+  const submitBlockerList = showBlockers ? (
+    <div
+      ref={blockerRef}
+      className="notice notice-danger"
+      style={{ borderWidth: 2, borderColor: "#e11d48", marginBottom: 10 }}
+    >
+      <div style={{ fontWeight: 700, marginBottom: 6, color: "#be123c" }}>
+        无法提交
       </div>
-    ) : null;
+      <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 220, overflow: "auto" }}>
+        {submitBlockers.map((message) => (
+          <li key={message} style={{ marginBottom: 4 }}>
+            {message}
+          </li>
+        ))}
+        {showMissing
+          ? incompleteFields.map((m) => (
+              <li key={m.id} style={{ marginBottom: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => jumpToField(m.id)}
+                  style={{
+                    border: 0,
+                    background: "transparent",
+                    color: "#be123c",
+                    textDecoration: "underline",
+                    cursor: "pointer",
+                    padding: 0,
+                    font: "inherit",
+                    textAlign: "left",
+                  }}
+                >
+                  {m.message}
+                </button>
+              </li>
+            ))
+          : null}
+      </ul>
+    </div>
+  ) : null;
 
   return (
     <FormDomPrefixContext.Provider value={domPrefix}>
@@ -708,7 +720,6 @@ export function GradingFormPanel({
           {formTitle}
         </div>
       ) : null}
-      {incompleteBanner}
       <div style={lockToHighlights ? { pointerEvents: "none" } : undefined}>
       <div className="grading-card">
         <div className="grading-card-title">Level 1 — Perception</div>
@@ -1910,7 +1921,7 @@ mAP@IoU = (1/|T|) Σ_τ P(τ)`}
         hasError={hasError}
       />
 
-      {incompleteBanner}
+      {submitBlockerList}
 
       {!hideSubmit ? (
 <button

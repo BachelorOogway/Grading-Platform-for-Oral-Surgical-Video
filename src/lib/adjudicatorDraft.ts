@@ -1,5 +1,6 @@
 import {
   compareTokenForPath,
+  describeCategoricalPath,
   getCategoricalRaw,
   mergeMissedInstrumentNames,
   relatedDiscrepancyPaths,
@@ -186,6 +187,46 @@ export function buildAdjudicatorSeed(
   setCategoricalRaw(base, "level2.missedPhases", phases.length > 0 ? phases : [""]);
 
   return base;
+}
+
+/**
+ * Follow-up error types are cleared when the adjudicator rules the parent Correct.
+ * That is a completed ruling: Correct is the form default, and the error-type
+ * control is not on the form in that case. An empty error type must not be
+ * treated as "not yet adjudicated".
+ */
+function followUpClearedByCorrectParent(doc: unknown, fieldPath: string): boolean {
+  let parentPath: string | null = null;
+  if (fieldPath.endsWith(".incorrectReason")) {
+    parentPath = fieldPath.replace(/\.incorrectReason$/, ".correct");
+  } else if (fieldPath.endsWith(".phaseErrorType")) {
+    parentPath = fieldPath.replace(/\.phaseErrorType$/, ".contentCorrect");
+  }
+  if (!parentPath) return false;
+  return compareTokenForPath(parentPath, getCategoricalRaw(doc, parentPath)) === "true";
+}
+
+/** Comparable token for an open discrepancy after the adjudicator's answers are applied. */
+export function settledDiscrepancyToken(doc: unknown, fieldPath: string): string | null {
+  const direct = compareTokenForPath(fieldPath, getCategoricalRaw(doc, fieldPath));
+  if (direct != null) return direct;
+  if (followUpClearedByCorrectParent(doc, fieldPath)) return "not_applicable";
+  return null;
+}
+
+export function adjudicationBlockerMessage(fieldPath: string): string {
+  const structure = /^level1\.(structures|instruments)\.(\d+)\.incorrectReason$/.exec(fieldPath);
+  if (structure) {
+    const kind = structure[1] === "structures" ? "结构" : "器械";
+    const n = Number(structure[2]) + 1;
+    return `Level 1 第 ${n} 条${kind}的错误类型尚未裁定。判为 Correct 即完成裁定；判为 Incorrect 时请选择 hallucination 或 misrecognition。`;
+  }
+  const phase = /^level2\.phases\.(\d+)\.phaseErrorType$/.exec(fieldPath);
+  if (phase) {
+    const n = Number(phase[1]) + 1;
+    return `Level 2 第 ${n} 个阶段的内容错误类型尚未裁定。内容判为 Correct 即完成裁定；判为 Incorrect 时请选择 hallucination 或 misrecognition。`;
+  }
+  return `${describeCategoricalPath(fieldPath)} 尚未裁定`;
 }
 
 /** Recompute stored Level-1 tallies after the adjudicator's answers are overlaid. */

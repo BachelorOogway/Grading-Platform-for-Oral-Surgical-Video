@@ -37,6 +37,7 @@ function FinalColumn({
   blankPaths,
   highlightPaths,
   alreadySubmitted,
+  submitBlockers,
   onSubmit,
 }: {
   parsed: AiParsedData;
@@ -44,6 +45,7 @@ function FinalColumn({
   blankPaths: string[];
   highlightPaths: Set<string>;
   alreadySubmitted: boolean;
+  submitBlockers: string[];
   onSubmit: (values: GradingForm) => Promise<void>;
 }) {
   const defaults = useMemo(() => {
@@ -74,6 +76,7 @@ function FinalColumn({
       highlightPaths={highlightPaths}
       lockToHighlights
       domPrefix="final"
+      submitBlockers={submitBlockers}
       onSubmit={async (values) => {
         const missing = getGradingIncompleteFields(values, parsed);
         if (missing.length > 0) return;
@@ -94,6 +97,7 @@ export default function AdjudicatePage() {
   const aiOutputId = params.aiOutputId;
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [submitBlockers, setSubmitBlockers] = useState<string[]>([]);
   const [info, setInfo] = useState<string | null>(null);
 
   useEffect(() => {
@@ -122,7 +126,7 @@ export default function AdjudicatePage() {
 
   async function onSubmit(values: GradingForm) {
     const expertId = localStorage.getItem("expertId");
-    setError(null);
+    setSubmitBlockers([]);
     const res = await fetch(`/api/adjudicate/${aiOutputId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -130,7 +134,10 @@ export default function AdjudicatePage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setError(data?.error || "提交失败");
+      const reasons = Array.isArray(data?.reasons)
+        ? data.reasons.map((item: unknown) => String(item)).filter(Boolean)
+        : [];
+      setSubmitBlockers(reasons.length > 0 ? reasons : [data?.error || "提交失败"]);
       return;
     }
     setInfo("终评已保存。Level 1–3 的统计将只使用这份结果。");
@@ -163,7 +170,6 @@ export default function AdjudicatePage() {
             返回
           </button>
         </div>
-        {error ? <div className="notice notice-danger">{error}</div> : null}
         {info ? <div className="notice notice-ok">{info}</div> : null}
         {detail.openItems.length === 0 ? (
           <div className="notice">本题没有未解决的选择题分歧。请独立完成 Level 4 与 Level 5 后提交。</div>
@@ -203,6 +209,7 @@ export default function AdjudicatePage() {
             blankPaths={detail.blankPaths}
             highlightPaths={highlight}
             alreadySubmitted={detail.alreadySubmitted}
+            submitBlockers={submitBlockers}
             onSubmit={onSubmit}
           />
         </div>
