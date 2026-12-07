@@ -1121,17 +1121,6 @@ export function GradingFormPanel({
                   ? " grading-error"
                   : ""
               }`}
-              style={
-                isHot(`level2.phases.${i}.segmentationCorrect`) ||
-                isHot(`level2.phases.${i}.contentCorrect`) ||
-                isHot(`level2.phases.${i}.phaseErrorType`)
-                  ? {
-                      background: "#fce7f3",
-                      boxShadow: "inset 0 0 0 1px #f9a8d4",
-                      pointerEvents: "auto",
-                    }
-                  : undefined
-              }
             >
               <PhaseDiscSolve phaseIndex={i} />
               <div style={{ fontWeight: 700, fontSize: 13, color: "var(--accent-deep)" }}>
@@ -1144,6 +1133,7 @@ export function GradingFormPanel({
               <FieldAnchor
                 id={`l2-phase-${i}-timing`}
                 error={hasError(`l2-phase-${i}-timing`)}
+                highlight={isHot(`level2.phases.${i}.segmentationCorrect`)}
                 style={{ padding: 6, borderRadius: 8, marginBottom: 4 }}
               >
                 <CorrectIncorrect
@@ -1182,6 +1172,7 @@ export function GradingFormPanel({
               <FieldAnchor
                 id={`l2-phase-${i}-content`}
                 error={hasError(`l2-phase-${i}-content`)}
+                highlight={isHot(`level2.phases.${i}.contentCorrect`)}
                 style={{ marginTop: 10, padding: 6, borderRadius: 8 }}
               >
                 <CorrectIncorrect
@@ -1210,6 +1201,7 @@ export function GradingFormPanel({
                 <FieldAnchor
                   id={`l2-phase-${i}-error`}
                   error={hasError(`l2-phase-${i}-error`)}
+                  highlight={isHot(`level2.phases.${i}.phaseErrorType`)}
                   className="grading-reason"
                 >
                   <div style={{ fontSize: 12, fontWeight: 700, color: "var(--warn)" }}>

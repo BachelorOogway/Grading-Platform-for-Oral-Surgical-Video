@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { parseJsonSafe, stringifyJson } from "@/lib/json";
 import { ADJUDICATOR_SLOT, INITIAL_GRADERS_PER_VIDEO } from "@/lib/graders";
 import { ensureAdjudicatorAssignment } from "@/lib/adjudicatorAssign";
+import { reconcileDiscrepancyItems } from "@/lib/discrepancyOpen";
 import {
   adjudicatorEditablePaths,
   buildAdjudicatorSeed,
@@ -70,6 +71,7 @@ export async function GET(
   }
 
   await ensureAdjudicatorAssignment(ai.id);
+  await reconcileDiscrepancyItems(ai.id, expert.expertId);
   const mine = await prisma.taskAssignment.findFirst({
     where: { aiOutputId: ai.id, expertId: expert.id, graderSlot: ADJUDICATOR_SLOT },
   });

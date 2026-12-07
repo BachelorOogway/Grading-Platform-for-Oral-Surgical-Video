@@ -16,6 +16,7 @@ import { ensureAdjudicatorAssignment } from "@/lib/adjudicatorAssign";
 import {
   autoOpenDisagreements,
   openDiscrepancyItems,
+  reconcileDiscrepancyItems,
   syncTimingDiscrepancies,
 } from "@/lib/discrepancyOpen";
 import { validateLevel2PhaseTimes } from "@/lib/temporalMetrics";
@@ -204,19 +205,10 @@ export async function POST(
       orderBy: { graderSlot: "asc" },
     });
 
-    // Absolute agreement among the initial graders: any pairwise categorical
-    // disagreement opens a discrepancy for the final adjudicator.
+    // Absolute agreement among the initial graders. Items they now agree on
+    // are closed, so a phase is not left pink after the answers match.
     if (after.length >= 2) {
-      const completedGs = after.flatMap((a) => {
-        if (!a.gradingResult) return [];
-        const g = parseJsonSafe(a.gradingResult.gradingData, null);
-        return g && typeof g === "object" ? [g] : [];
-      });
-      await openDiscrepancyItems(
-        assignment.aiOutputId,
-        autoOpenDisagreements(...completedGs),
-        expert.expertId,
-      );
+      await reconcileDiscrepancyItems(assignment.aiOutputId, expert.expertId);
     }
 
     if (after.length >= GRADERS_PER_VIDEO) {

@@ -205,6 +205,49 @@ export function autoOpenDisagreements(
   return out;
 }
 
+/**
+ * Open paths the initial graders still disagree on, and close OPEN items
+ * whose answers now match. Timing paths are never kept open.
+ */
+export async function reconcileDiscrepancyItems(
+  aiOutputId: string,
+  createdByExpert: string,
+): Promise<string[]> {
+  const rows = await prisma.taskAssignment.findMany({
+    where: {
+      aiOutputId,
+      status: "COMPLETED",
+      graderSlot: { lte: GRADERS_PER_VIDEO },
+    },
+    include: { gradingResult: true },
+    orderBy: { graderSlot: "asc" },
+  });
+  const gradings = rows.flatMap((row) => {
+    const g = gradingFromAssignment(row);
+    return g ? [g] : [];
+  });
+  if (gradings.length < 2) return [];
+
+  const current = autoOpenDisagreements(...gradings).filter(
+    (d) => !isTimingPath(d.path),
+  );
+  const keep = new Set(current.map((d) => d.path));
+  await openDiscrepancyItems(aiOutputId, current, createdByExpert);
+
+  const open = await prisma.discrepancyItem.findMany({
+    where: { aiOutputId, status: "OPEN" },
+    select: { id: true, fieldPath: true },
+  });
+  const stale = open.filter((d) => !keep.has(d.fieldPath));
+  if (stale.length > 0) {
+    await prisma.discrepancyItem.updateMany({
+      where: { id: { in: stale.map((d) => d.id) } },
+      data: { status: "RESOLVED", resolvedValue: "agreed" },
+    });
+  }
+  return current.map((d) => d.path);
+}
+
 /** @deprecated use autoOpenDisagreements */
 export function hallucinationDisagreements(
   grading1: unknown,

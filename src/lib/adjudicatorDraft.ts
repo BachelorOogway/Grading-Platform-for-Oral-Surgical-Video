@@ -18,31 +18,18 @@ const TEXT_KEYS = new Set([
   "hallucinationNotes",
 ]);
 
-/** Paths the final adjudicator may change: open discrepancies, their follow-ups, and nothing else in L1–L3. */
+/**
+ * Paths the final adjudicator may change: the fields that still disagree,
+ * plus the follow-up text for that same question. A matching sibling question
+ * on the same phase is not included.
+ */
 export function adjudicatorEditablePaths(openPaths: string[]): Set<string> {
   const out = new Set<string>();
   for (const p of openPaths) {
-    for (const rel of relatedDiscrepancyPaths(p)) out.add(rel);
-    const phase = /^level2\.phases\.(\d+)\./.exec(p);
-    if (phase) {
-      const i = phase[1];
-      for (const leaf of [
-        "segmentationCorrect",
-        "contentCorrect",
-        "phaseErrorType",
-        "trueStartTime",
-        "trueEndTime",
-        "expertCorrectDescription",
-      ]) {
-        out.add(`level2.phases.${i}.${leaf}`);
-      }
-    }
-    const item = /^level1\.(structures|instruments)\.(\d+)\./.exec(p);
-    if (item) {
-      const base = `level1.${item[1]}.${item[2]}`;
-      for (const leaf of ["correct", "incorrectReason", "expertCorrection"]) {
-        out.add(`${base}.${leaf}`);
-      }
+    if (p.endsWith(".trueStartTime") || p.endsWith(".trueEndTime")) continue;
+    for (const rel of relatedDiscrepancyPaths(p)) {
+      if (rel.endsWith(".trueStartTime") || rel.endsWith(".trueEndTime")) continue;
+      out.add(rel);
     }
   }
   return out;
