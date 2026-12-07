@@ -1098,11 +1098,16 @@ export function gradingFieldDomId(fieldId: string) {
   return `gf-${fieldId}`;
 }
 
-export function scrollToGradingField(fieldId: string) {
+export function scrollToGradingField(fieldId: string, root?: ParentNode | null) {
   if (typeof document === "undefined") return;
-  const el = document.getElementById(gradingFieldDomId(fieldId));
+  const domId = gradingFieldDomId(fieldId);
+  const scoped =
+    root && "querySelector" in root
+      ? (root.querySelector(`#${CSS.escape(domId)}`) as HTMLElement | null)
+      : null;
+  const el = scoped ?? document.getElementById(domId);
   if (!el) return;
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
   el.classList.remove("grading-error-flash");
   // reflow so animation can replay
   void (el as HTMLElement).offsetWidth;

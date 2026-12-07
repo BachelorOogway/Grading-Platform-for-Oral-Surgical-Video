@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type {
   UseFormRegister,
   FieldErrors,
@@ -271,8 +271,12 @@ function Level5Card({
     },
   });
 
+  const domPrefix = useContext(FormDomPrefixContext);
   return (
-    <div className="grading-card" id={gradingFieldDomId("l5-report")}>
+    <div
+      className="grading-card"
+      id={gradingFieldDomId(domPrefix ? `${domPrefix}-l5-report` : "l5-report")}
+    >
       <div className="grading-card-title">Level 5 — Operative Report</div>
       <p className="page-lead" style={{ marginBottom: 12, fontSize: 13 }}>
         Read the AI Level 5 output —operative report first (free-form; no
@@ -500,6 +504,11 @@ export function GradingFormPanel({
 }: Props) {
   const l1 = parsed.level1;
   const l2 = parsed.level2;
+  const formRef = useRef<HTMLFormElement>(null);
+  const jumpToField = (fieldId: string) => {
+    const id = domPrefix ? `${domPrefix}-${fieldId}` : fieldId;
+    scrollToGradingField(id, formRef.current);
+  };
   const [showErrors, setShowErrors] = useState(false);
   const [jumpToId, setJumpToId] = useState<string | null>(null);
 
@@ -605,7 +614,7 @@ export function GradingFormPanel({
     if (!jumpToId || !showErrors) return;
     const id = jumpToId;
     const timer = window.setTimeout(() => {
-      scrollToGradingField(id);
+      jumpToField(id);
       setJumpToId(null);
     }, 60);
     return () => window.clearTimeout(timer);
@@ -654,7 +663,7 @@ export function GradingFormPanel({
             <li key={m.id} style={{ marginBottom: 4 }}>
               <button
                 type="button"
-                onClick={() => scrollToGradingField(m.id)}
+                onClick={() => jumpToField(m.id)}
                 style={{
                   border: 0,
                   background: "transparent",
@@ -677,6 +686,7 @@ export function GradingFormPanel({
   return (
     <FormDomPrefixContext.Provider value={domPrefix}>
     <form
+      ref={formRef}
       id={gradingFieldDomId(domPrefix ? `${domPrefix}-form-root` : "form-root")}
       onSubmit={(e) => {
         e.preventDefault();
